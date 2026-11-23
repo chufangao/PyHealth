@@ -51,10 +51,27 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 from tqdm import tqdm
-from transformers import BartConfig, BartForConditionalGeneration
+from transformers import (BartConfig, BartForConditionalGeneration,
+                          LogitsProcessor, LogitsProcessorList)
 
 from pyhealth.datasets import get_dataloader
 from pyhealth.models import BaseModel
+
+
+class AdditiveLogitBias(LogitsProcessor):
+    """Adds a fixed vocab-length bias to the scores at every decoding step.
+
+    Custom ``logits_processor`` entries run BEFORE the top-k/top-p warpers in
+    ``transformers`` ``generate``, so a positive bias can rescue a code back
+    above the truncation cut (calibration must act pre-truncation).
+    """
+
+    def __init__(self, bias: torch.Tensor):
+        self.bias = bias
+
+    def __call__(self, input_ids: torch.LongTensor,
+                 scores: torch.FloatTensor) -> torch.FloatTensor:
+        return scores + self.bias.to(device=scores.device, dtype=scores.dtype)
 
 
 class PromptEHR(BaseModel):
@@ -448,6 +465,7 @@ class PromptEHR(BaseModel):
         device=None,
         top_k: int = 50,
         top_p: float = 0.95,
+        logit_bias=None,
     ) -> List[Dict]:
         """Generate synthetic patients with the trained PromptEHR model.
 
@@ -463,6 +481,10 @@ class PromptEHR(BaseModel):
                 falls back to CPU.
             top_k: Top-k sampling cutoff. Default: 50.
             top_p: Nucleus (top-p) sampling cutoff. Default: 0.95.
+            logit_bias: Optional length-``vocab_size`` additive bias applied to
+                the decoder next-token logits at every decoding step, BEFORE
+                the top-k/top-p truncation (e.g. a calibration bias).
+                Default: None.
 
         Returns:
             List of dicts, each ``{"patient_id": "synthetic_i",
@@ -470,6 +492,13 @@ class PromptEHR(BaseModel):
         """
         device = self._resolve_device(device)
         self.to(device)
+
+        logits_processor = None
+        if logit_bias is not None:
+            bias = torch.as_tensor(
+                logit_bias, dtype=torch.float32, device=self.device
+            )
+            logits_processor = LogitsProcessorList([AdditiveLogitBias(bias)])
 
         index_to_code = {v: k for k, v in self.visits_processor.code_vocab.items()}
 
@@ -508,6 +537,7 @@ class PromptEHR(BaseModel):
                     pad_token_id=self.pad_id,
                     eos_token_id=self.eos_id,
                     decoder_start_token_id=self.eos_id,
+                    logits_processor=logits_processor,
                 )
                 for i in range(bs):
                     # BART's generate prepends decoder_start_token_id (= eos_id)

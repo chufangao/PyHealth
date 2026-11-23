@@ -329,12 +329,15 @@ class HALOModel(nn.Module):
 
         return code_probs
 
-    def sample(self, input_visits, random=True):
+    def sample(self, input_visits, random=True, logit_bias=None):
         sig = nn.Sigmoid()
         hidden_states = self.transformer(input_visits)
         i = 0
         while i < self.ehr_head.tot_vocab:
             next_logits = self.ehr_head.sample(hidden_states, input_visits)
+            if logit_bias is not None:
+                # Additive per-code calibration bias, applied pre-sigmoid.
+                next_logits = next_logits + logit_bias
             next_probs = sig(next_logits)
             if random:
                 visit = torch.bernoulli(next_probs)
@@ -666,7 +669,8 @@ class HALO(BaseModel):
     # Synthesis
     # ------------------------------------------------------------------
     def generate(
-        self, num_samples: int, random_sampling: bool = True, device=None
+        self, num_samples: int, random_sampling: bool = True, device=None,
+        logit_bias=None, batch_size: int = 256,
     ) -> List[Dict]:
         """Generate synthetic patients using the trained HALO model.
 
@@ -681,6 +685,9 @@ class HALO(BaseModel):
             device: Device to generate on, e.g. ``"cuda"``, ``"cuda:1"``, or
                 ``"cpu"``. If ``None`` (default), uses CUDA when available and
                 falls back to CPU.
+            logit_bias: Optional length-``total_vocab_size`` additive bias
+                applied to the per-code logits before the sigmoid at every
+                sampling step (e.g. a calibration bias). Default: None.
 
         Returns:
             List of dicts, each ``{"patient_id": "synthetic_i",
@@ -688,6 +695,10 @@ class HALO(BaseModel):
         """
         device = self._resolve_device(device)
         self.to(device)
+        if logit_bias is not None:
+            logit_bias = torch.as_tensor(
+                logit_bias, dtype=torch.float32, device=self.device
+            )
 
         cfg = self.config
         index_to_code = {v: k for k, v in self.visits_processor.code_vocab.items()}
@@ -696,7 +707,9 @@ class HALO(BaseModel):
 
         self.halo_model.eval()
         synthetic_dataset: List[Dict] = []
-        sample_batch_size = min(num_samples, 256)
+        # Generation is per-patient independent, so the batch size only sets
+        # GPU throughput (the sampler's python loop count scales inversely).
+        sample_batch_size = min(num_samples, int(batch_size))
         generated = 0
         pbar = tqdm(total=num_samples, desc="Generating patients")
 
@@ -715,7 +728,8 @@ class HALO(BaseModel):
 
                 for _ in range(cfg.n_ctx - 1):
                     prev = self.halo_model.sample(
-                        torch.cat((prev, empty), dim=1), random_sampling
+                        torch.cat((prev, empty), dim=1), random_sampling,
+                        logit_bias=logit_bias,
                     )
                     has_end = prev[:, :, end_token_idx].sum(dim=1).bool()
                     if has_end.all():

@@ -602,6 +602,7 @@ class CorGAN(BaseModel):
         num_samples: int,
         random_sampling: bool = False,
         device=None,
+        logit_bias=None,
     ) -> List[Dict]:
         """Generate synthetic patient records.
 
@@ -616,6 +617,10 @@ class CorGAN(BaseModel):
                 Default: False.
             device: Device to generate on. If ``None``, uses CUDA when
                 available.
+            logit_bias: Optional length-``input_dim`` additive bias applied to
+                the decoder output in logit space before decoding:
+                ``p' = sigmoid(logit(p) + logit_bias)`` with ``p`` clamped to
+                ``[1e-6, 1 - 1e-6]`` (e.g. a calibration bias). Default: None.
 
         Returns:
             List of dicts
@@ -630,6 +635,10 @@ class CorGAN(BaseModel):
         """
         device = self._resolve_device(device)
         self.to(device)
+        if logit_bias is not None:
+            logit_bias = torch.as_tensor(
+                logit_bias, dtype=torch.float32, device=self.device
+            )
 
         self.generator.eval()
         self.autoencoder.eval()
@@ -643,6 +652,9 @@ class CorGAN(BaseModel):
                 cur = min(bs, num_samples - i)
                 z = torch.randn(cur, self.latent_dim, device=self.device)
                 probs = self.autoencoder.decode(self.generator(z))
+                if logit_bias is not None:
+                    p = probs.clamp(1e-6, 1.0 - 1e-6)
+                    probs = torch.sigmoid(torch.log(p / (1.0 - p)) + logit_bias)
                 if random_sampling:
                     sample = torch.bernoulli(probs)
                 else:
