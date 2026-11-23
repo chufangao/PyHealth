@@ -24,3 +24,16 @@ Utility and fidelity metrics
 .. autofunction:: compute_mle
 
 .. autofunction:: compute_prevalence_metrics
+
+Statistical fidelity metrics
+-------------------------------------
+
+.. autofunction:: compute_fidelity_metrics
+
+.. autofunction:: compute_prevalence_jaccard
+
+.. autofunction:: compute_tail_mass
+
+.. autofunction:: compute_cooccurrence_metrics
+
+.. autofunction:: compute_record_shape

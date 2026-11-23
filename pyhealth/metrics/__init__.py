@@ -18,9 +18,14 @@ from .fairness import fairness_metrics_fn
 from .generative import (
     calc_membership_inference,
     calc_nnaar,
+    compute_cooccurrence_metrics,
     compute_discriminator_privacy,
+    compute_fidelity_metrics,
     compute_mle,
+    compute_prevalence_jaccard,
     compute_prevalence_metrics,
+    compute_record_shape,
+    compute_tail_mass,
     evaluate_synthetic_ehr,
 )
 from .interpretability import (
@@ -77,6 +82,11 @@ __all__ = [
     "compute_discriminator_privacy",
     "compute_mle",
     "compute_prevalence_metrics",
+    "compute_prevalence_jaccard",
+    "compute_tail_mass",
+    "compute_cooccurrence_metrics",
+    "compute_record_shape",
+    "compute_fidelity_metrics",
     "concordance_index",
     "concordance_td",
     "cumulative_dynamic_auc",

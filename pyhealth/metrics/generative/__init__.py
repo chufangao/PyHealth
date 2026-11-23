@@ -7,6 +7,9 @@ record (EHR) data along three axes:
       membership inference, and discriminator-based adversarial accuracy.
     - **Utility / fidelity** (:mod:`pyhealth.metrics.generative.utility`):
       machine learning efficacy (TRTR vs TSTR) and code-prevalence similarity.
+    - **Fidelity** (:mod:`pyhealth.metrics.generative.fidelity`): prevalence
+      Jaccard, tail mass per rarity stratum, code co-occurrence agreement and
+      record shape.
 
 The convenience function :func:`evaluate_synthetic_ehr` runs the full suite
 and returns a single merged dictionary of ``{metric_name: (mean, std)}``.
@@ -68,6 +71,13 @@ from typing import Dict, Optional, Tuple
 
 import pandas as pd
 
+from .fidelity import (
+    compute_cooccurrence_metrics,
+    compute_fidelity_metrics,
+    compute_prevalence_jaccard,
+    compute_record_shape,
+    compute_tail_mass,
+)
 from .privacy import (
     calc_membership_inference,
     calc_nnaar,
@@ -84,6 +94,11 @@ __all__ = [
     "compute_discriminator_privacy",
     "compute_mle",
     "compute_prevalence_metrics",
+    "compute_prevalence_jaccard",
+    "compute_tail_mass",
+    "compute_cooccurrence_metrics",
+    "compute_record_shape",
+    "compute_fidelity_metrics",
     "evaluate_synthetic_ehr",
 ]
 
@@ -127,8 +142,12 @@ def evaluate_synthetic_ehr(
             privacy metrics.
         mode: Predictive backbone for the utility metrics; ``"lstm"`` uses the
             built-in LSTM classifier, ``"rf"`` uses a random forest.
-        metrics: Which metric group to compute: ``"all"``, ``"privacy"`` or
-            ``"utility"``.
+        metrics: Which metric group to compute: ``"all"``, ``"privacy"``,
+            ``"utility"`` or ``"fidelity"``. ``"all"`` runs privacy and
+            utility; ``"fidelity"`` runs
+            :func:`~pyhealth.metrics.generative.compute_fidelity_metrics`
+            against ``train_ehr`` and reports each statistic with a standard
+            deviation of 0 (they are computed once, without resampling).
         lstm_params: Optional overrides for the LSTM (``embed_dim``,
             ``hidden_dim``, ``batch_size``, ``epochs``).
         sklearn_params: Optional overrides for the sklearn model (``model``).
@@ -181,11 +200,20 @@ def evaluate_synthetic_ehr(
         ...     code_col="visit_codes", label_col="labels",
         ... )
     """
-    if metrics not in ("all", "privacy", "utility"):
+    if metrics not in ("all", "privacy", "utility", "fidelity"):
         raise ValueError(
             f"Unknown metrics group: {metrics!r}. "
-            "Expected 'all', 'privacy' or 'utility'."
+            "Expected 'all', 'privacy', 'utility' or 'fidelity'."
         )
+    if metrics == "fidelity":
+        scores = compute_fidelity_metrics(
+            train_ehr,
+            syn_ehr,
+            subject_col=subject_col,
+            visit_col=visit_col,
+            code_col=code_col,
+        )
+        return {name: (value, 0.0) for name, value in scores.items()}
     if mode not in ("lstm", "rf"):
         raise ValueError(f"Unknown mode: {mode!r}. Expected 'lstm' or 'rf'.")
 
