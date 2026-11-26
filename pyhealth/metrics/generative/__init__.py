@@ -73,6 +73,7 @@ from .privacy import (
     calc_nnaar,
     compute_discriminator_privacy,
 )
+from .step_budget import read_step_budget, visit_cooccurrence_score
 from .utility import compute_mle, compute_prevalence_metrics
 from .utils import train_lstm_model, train_sklearn_model
 
@@ -85,6 +86,8 @@ __all__ = [
     "compute_mle",
     "compute_prevalence_metrics",
     "evaluate_synthetic_ehr",
+    "read_step_budget",
+    "visit_cooccurrence_score",
 ]
 
 

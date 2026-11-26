@@ -22,6 +22,8 @@ from .generative import (
     compute_mle,
     compute_prevalence_metrics,
     evaluate_synthetic_ehr,
+    read_step_budget,
+    visit_cooccurrence_score,
 )
 from .interpretability import (
     ComprehensivenessMetric,
@@ -77,6 +79,8 @@ __all__ = [
     "compute_discriminator_privacy",
     "compute_mle",
     "compute_prevalence_metrics",
+    "read_step_budget",
+    "visit_cooccurrence_score",
     "concordance_index",
     "concordance_td",
     "cumulative_dynamic_auc",

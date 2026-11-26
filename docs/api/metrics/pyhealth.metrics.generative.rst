@@ -24,3 +24,10 @@ Utility and fidelity metrics
 .. autofunction:: compute_mle
 
 .. autofunction:: compute_prevalence_metrics
+
+Decoding-step budget
+-------------------------------------
+
+.. autofunction:: visit_cooccurrence_score
+
+.. autofunction:: read_step_budget
