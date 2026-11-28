@@ -38,9 +38,8 @@ should be built on this branch, with paper-only scripts kept on a separate
 
 Summary of the submitted paper (`examples/anyorder_step_budget_handoff/submitted_ml4h2026.pdf`).
 Its LaTeX source is `examples/anyorder_step_budget_handoff/paper/main.tex`; the figure files
-beside it were regenerated after submission, so the submitted PDF is the reference for
-figures. `paper/main.pdf` is that source compiled on 2026-11-28 with those later figure files. The
-submitted version is the one to build on: a later draft that read budgets directly off the
+beside it were regenerated after submission and do not match it, so the submitted PDF is the
+reference for figures. The submitted version is the one to build on: a later draft that read budgets directly off the
 measured curve was abandoned. Reviews are in
 `paper1/ml4h_reviews.md` of `chufangao/synthetic_ehr`.
 
