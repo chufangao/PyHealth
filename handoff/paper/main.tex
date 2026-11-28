@@ -1,0 +1,1863 @@
+% ML4H 2026 submission -- two-column, 8 pp main body (excl. refs/appendix);
+% appendix is unlimited. Official ML4H 2026 template: jmlr.cls / jmlrutils.sty
+% in this directory (see example_main.tex). jmlr.cls loads amsmath, amssymb,
+% natbib, url, xcolor, graphicx and hyperref itself, and sets the plainnat
+% bibliography style. Build: module load texlive/2024;
+% pdflatex -> bibtex -> pdflatex x2.
+\documentclass[pmlr,twocolumn,10pt]{jmlr}
+
+% REQUIRED by the ML4H class: submission track. Must precede the \iffinal
+% block below (those conditionals read the flags this sets).
+\mlhtrack{proceedings}
+
+\newif\iffinal
+\finalfalse  % initial submission (anonymous, line numbers, no acks)
+% \finaltrue % camera-ready version after acceptance
+
+\iffinal
+    % Proceedings track is indexed in PMLR: replace XXX with the volume
+    % number sent before camera-ready.
+    \ifmlhneedspmlr
+      \jmlrvolume{XXX}
+      \jmlryear{2026}
+    \fi
+    \ifmlhfindings \jmlrproceedings{}{ML4H 2026 - Findings Track}\fi
+    \ifmlhdemo     \jmlrproceedings{}{ML4H 2026 - Demo Track}\fi
+    \jmlrworkshop{Machine Learning for Health (ML4H) 2026}
+\else
+    % Submitted for review
+    \jmlrproceedings{}{Submitted to ML4H 2026: \mlhtrackname}
+    \jmlrworkshop{Machine Learning for Health (ML4H) 2026}
+\fi
+
+\usepackage[T1]{fontenc}
+\usepackage{booktabs}
+\usepackage{nicefrac}
+\usepackage{microtype}
+\usepackage{enumitem}
+\usepackage{array}
+\usepackage[switch]{lineno}   % review line numbers, as in the official template
+\usepackage{graphicx}
+% The referenced figure PDFs live in paper1/latex/images/ so the latex/ folder
+% is self-contained for submission; {latex/} keeps the same
+% \includegraphics{images/...} paths resolving if pdflatex is run from paper1/.
+% NOTE: the figure scripts (paper1/scripts/make_*.py) still write their output
+% to paper1/images/ by default -- re-copy regenerated PDFs here.
+\graphicspath{{./}{latex/}}
+\usepackage{tikz}
+\usetikzlibrary{decorations.pathreplacing}
+\emergencystretch=1.5em
+% The class inherits article's \flushbottom in two-column mode, which pads any
+% column that ends just before an unbreakable display by inflating the section
+% and paragraph skips above it (badness 7000+ on p.3). Ragged bottoms leave that
+% slack at the foot of the column instead of inside the text.
+\raggedbottom
+% Pack floats tighter: forbid near-empty float pages, allow tables to share
+% pages with text.
+\renewcommand{\topfraction}{0.95}
+\renewcommand{\bottomfraction}{0.6}
+\renewcommand{\textfraction}{0.03}
+\renewcommand{\floatpagefraction}{0.85}
+\renewcommand{\dbltopfraction}{0.95}
+\renewcommand{\dblfloatpagefraction}{0.85}
+\setlength{\dbltextfloatsep}{11pt plus 2pt minus 4pt}
+\setcounter{dbltopnumber}{3}
+\setcounter{topnumber}{3}
+\setcounter{totalnumber}{4}
+\setlength{\textfloatsep}{13pt plus 2pt minus 4pt}
+\setlength{\abovecaptionskip}{6pt}
+
+% Palette shared with the figure scripts, so Figure 1's TikZ panel and its
+% plotted panels read as one system (paper1/scripts/make_fig0_headline.py).
+\definecolor{cstep}{HTML}{2a78d6}
+\definecolor{crate}{HTML}{eb6834}
+\definecolor{inkmuted}{HTML}{8a8880}
+
+% Header (running head, volume/year) is set by the \iffinal block at the top.
+\urlstyle{same}
+
+\iffinal
+  % TODO camera-ready: fill in real authors (template form below).
+  \author{%
+    \Name{Author Name} \Email{author@example.com}\\
+    \addr Affiliation
+  }
+\else
+  % Anonymized author list during review (template form).
+  \author{Anonymous Author(s)}
+\fi
+
+% Review line numbers (lineno loaded above); dropped in the camera-ready build.
+\iffinal\else\linenumbers\fi
+
+\title[How Many Decoding Steps Do Diagnosis Codes Need?]{How Many Decoding Steps
+Do Diagnosis Codes Need?}
+
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+Synthetic health records are generated one visit at a time, each visit's diagnosis codes
+emitted over some number of decoding steps. Codes committed in the same step cannot condition
+on each other, so committing too many loses which diagnoses co-occur. Published generators
+emit all codes at once or one code at a time. We generate several codes per step from one
+model whose any-order code head decodes at any step count, and we score each step count by
+rate-controlled co-occurrence agreement with real data. The step budget is the fewest steps
+that recover ninety-five percent of the gain from one-step to one-code-per-step decoding. On
+eICU, MIMIC-III and MIMIC-IV, one re-conditioning recovers most of that gain and about four
+steps recover the target on the common codes, along a curve that is nearly the same on every
+clinical corpus. Longer visits, rarer codes and stricter targets stretch only its tail. The
+budget therefore grows sublinearly with codes per visit, and mean codes per visit predicts it
+before training.
+\end{abstract}
+
+\begin{keywords}
+synthetic EHR, diagnosis codes, decoding steps, any-order autoregression, evaluation
+\end{keywords}
+
+\ifmlhneedsstatements
+\paragraph*{Data and Code Availability} The three real corpora, MIMIC-III
+\citep{johnson2016mimic}, MIMIC-IV \citep{johnson2023mimiciv} and eICU
+\citep{pollard2018eicu}, are publicly available de-identified databases accessed through
+PhysioNet \citep{goldberger2000physiobank} under credentialed data-use agreements.
+Synthea-COVID \citep{walonoski2018synthea} is fully synthetic and freely available. We also use
+MovieLens-25M \citep{harper2015movielens}. The code is available at \url{https://anonymous.4open.science/r/ehr_decoding_steps-7A1C/} and will be released publicly upon acceptance.
+
+\paragraph*{Institutional Review Board (IRB)} This work is a secondary analysis of publicly
+available, fully de-identified databases released for research under PhysioNet data-use
+agreements, together with one fully synthetic corpus and one public movie-ratings corpus.
+It does not constitute human-subjects research and requires no IRB approval.
+\fi
+
+%--------------------------------------------------------------------------------------
+\section{Introduction}
+\label{sec:intro}
+
+Synthetic health records are generated one visit at a time, and the core of a visit is its
+set of diagnosis codes, ICD-9-CM codes on the hospital corpora used here. Realistic diagnosis
+co-occurrence is what makes a synthetic patient useful. Related work (Section~\ref{sec:related}) motivates generation by uses that depend on such combinations, such as phenotyping, cohort selection and risk modelling. 
+
+A visit's codes are emitted over some number of decoding steps, and a generator must
+decide how many to commit at once. Codes committed in the same step cannot condition on each
+other, so committing too many at once loses which diagnoses co-occur. Published record
+generators sit at the two extremes, either the whole visit in one shot, or only one code per step. The
+number of steps a visit needs has not been measured. 
+% Health records are where that measurement can be made, because which diagnoses co-occur is documented in the clinical
+% literature independently of any generative model.
+
+\begin{figure*}[t]
+\centering
+%---------------------------------------------------------------- (a) the axis
+\begin{tikzpicture}[x=1mm,y=1mm,font=\scriptsize\fontfamily{phv}\selectfont,line width=0.4pt,
+  mbox/.style={draw=inkmuted,rounded corners=1pt,fill=black!3,inner sep=1.5pt,
+               minimum height=5mm,align=center}]
+% Pin the bounding box to the full text width (\linewidth, 6.5in under the
+% official jmlr class) so nothing in this panel can run past the right margin.
+% The drawn content spans x = 0 to about 151mm, so the box starts at -7.5 to
+% centre it. The panel carries only what is needed to read it; what a block is
+% and which generators sit at the two ends is said in the text under it.
+\useasboundingbox (-7.5,-34.2) rectangle ++(\linewidth,44.7mm);
+
+% Panel title in place of a letter; the diagram is laid out over the full
+% text width (chain across the left 127mm, schedules under it, labels at right).
+\node[anchor=south west,font=\scriptsize\fontfamily{phv}\selectfont\bfseries] at (0,6.2)
+  {One trained checkpoint, decoded at any number of steps};
+
+% ---- one checkpoint: history -> causal encoder -> any-order head -------------
+\node[mbox,minimum width=30mm] (h) at (18,0) {Patient history};
+\node[mbox,minimum width=30mm] (e) at (61,0) {Causal encoder};
+\node[mbox,minimum width=36mm,draw=cstep,fill=cstep!8] (c) at (106,0) {Any-order code head};
+\draw[->,>=stealth,inkmuted] (h) -- (e);
+\draw[->,>=stealth,inkmuted] (e) -- (c);
+\draw[inkmuted,dashed,rounded corners=1.5pt,line width=0.3pt] (1.5,-4.6) rectangle (127,4.6);
+\node[anchor=north west,inkmuted] at (1.5,-5.0) {One trained checkpoint};
+\node[anchor=north east,inkmuted] at (103.5,-5.0) {Step count chosen at decode time};
+\draw[->,>=stealth,cstep] (106,-5.6) -- (106,-9.8);
+
+% ---- three decode schedules; constant total width, so only the cutting varies.
+% The architectural difference is carried by the conditioning arcs under each
+% row: none at one step, K-1 at K steps. Arc depth is fixed by the control
+% points, so a long arc does not dip further than a short one.
+% Colour carries ownership: the two published ends are grey, and the row this
+% paper instantiates and measures, the space between them, keeps the accent blue.
+\foreach \K/\NPB/\yy/\lab/\who/\col/\fil in {%
+  1/12/-13/{1 step}/{\color{inkmuted}One-shot}/inkmuted/black!4,
+  4/3/-20.5/{4 steps}/{\color{cstep}\bfseries This paper\\[-1pt]\color{inkmuted}\mdseries the space between}/cstep/cstep!10,
+  12/1/-29/{12 steps}/{\color{inkmuted}Autoregressive}/inkmuted/black!4}{%
+  \pgfmathsetmacro{\seg}{(110 - (\K-1)*1.4)/\K}
+  \node[anchor=east,\col] at (16,\yy) {\lab};
+  \foreach \j in {1,...,\K}{%
+    \pgfmathsetmacro{\xa}{18 + (\j-1)*(\seg+1.4)}
+    \draw[\col,fill=\fil,rounded corners=0.4pt]
+      (\xa,\yy-2.6) rectangle (\xa+\seg,\yy+2.6);
+    \foreach \i in {1,...,\NPB}{%
+      \pgfmathsetmacro{\cx}{\xa + \seg*(\i-0.5)/\NPB}
+      \fill[\col] (\cx-0.75,\yy-0.75) rectangle (\cx+0.75,\yy+0.75);}}
+  \ifnum\K>1\relax
+    \pgfmathtruncatemacro{\Km}{\K-1}
+    \foreach \j in {1,...,\Km}{%
+      \pgfmathsetmacro{\xm}{18 + (\j-1)*(\seg+1.4) + \seg/2}
+      \pgfmathsetmacro{\xn}{18 + \j*(\seg+1.4) + \seg/2}
+      \draw[->,>=stealth,\col,line width=0.3pt]
+        (\xm,\yy-2.6) .. controls (\xm,\yy-5.4) and (\xn,\yy-5.4) .. (\xn,\yy-2.6);}
+  \fi
+  \node[anchor=west,align=left] at (132,\yy) {\who};}
+
+% Codes drawn in the same block cannot condition on each other: a crossed link
+% inside the first block of the one-shot and blockwise rows. Coordinates are the
+% first two item centres of those rows.
+\foreach \xp/\xq/\ya/\yb/\yc/\fil in {22.58/31.75/-12.25/-10.9/-11.24/black!4,
+                                      22.41/31.23/-19.75/-18.4/-18.74/cstep!10}{%
+  \draw[inkmuted,line width=0.3pt]
+    (\xp,\ya) .. controls (\xp,\yb) and (\xq,\yb) .. (\xq,\ya);
+  \pgfmathsetmacro{\xc}{(\xp+\xq)/2}
+  \node[inkmuted,font=\tiny,fill=\fil,inner sep=0.2pt] at (\xc,\yc) {$\times$};}
+\end{tikzpicture}\par\vspace{1.5mm}
+% Thin rule separating the diagram from the two plots (the plots carry their
+% own vertical separator, drawn by the figure script).
+{\color{black!30}\rule{\linewidth}{0.4pt}}\par\vspace{0.5mm}
+\includegraphics[width=\linewidth]{images/fig0_headline_bc.pdf}
+
+\caption{\textbf{One re-conditioning recovers most of the co-occurrence gain on every clinical
+corpus, and the step budget that remains grows only with the tail.} Top: one trained
+checkpoint decoded at one, four and twelve steps, with arcs showing what conditions on what.
+Published generators sit at the two grey ends, and the blue row between them is the one this
+paper instantiates and measures. Bottom left: agreement with real MIMIC-III data against
+decoding steps, on co-occurrence (Equation~\ref{eq:phi}) and on per-code rates, with the budget
+(Equation~\ref{eq:rk}) dashed. Bottom middle: the share of the one-step to one-code-per-step
+gain recovered against step count, one curve per corpus, the non-clinical control in grey.
+Bottom right: step budget against codes per visit, log-log, with the fitted rule of
+Section~\ref{sec:law} solid and one code per step dashed (detail in Figure~\ref{fig:law}).}
+\label{fig:headline}
+\end{figure*}
+
+Simple per-code statistics cannot make
+this measurement. Prevalence correlation, dimension-wise probability, visit-length
+distributions and train-on-synthetic accuracy are each blind to combinations by construction,
+a limit that \citet{yan2022multifaceted} stated and that medGAN's dimension-wise checks were
+designed around \citep{choi2017medgan}. 
+% A null that preserves every per-code rate while  destroying every combination outscores every published generator we could re-score on the metric its paper leads with (Section~\ref{sec:premise}). 
+We score each step count by
+co-occurrence agreement with real data, controlled for the per-code rates, and define the \emph{step budget} as the fewest steps that recover $95\%$ of the gain from one-step to one-code-per-step
+decoding (Section~\ref{sec:measurement}).
+
+\paragraph{One model.} We make the measurement with one model (Figure~\ref{fig:headline},
+top). An any-order code head, trained with random masking, predicts any subset of a visit's
+codes from the rest, so one trained checkpoint emits a visit's codes in blocks with the block
+count chosen at decode time. Each block re-conditions on everything emitted before it. Codes
+drawn inside one block, marked $\times$ in the figure, cannot condition on each other, so
+one-shot decoding has no arcs and one code per step has one arc per code. For diagnosis-code
+generators the space between the two published ends, the middle row of
+Figure~\ref{fig:headline}, has not been instantiated or scored against a joint-structure
+criterion.
+
+\paragraph{Findings.} We state our findings below:
+\begin{enumerate}[leftmargin=1.4em,itemsep=3pt,topsep=3pt]
+\item \textbf{Step budget.} One re-conditioning recovers most of the gain from one-step to
+      one-code-per-step decoding on every clinical corpus, and about four steps recover $95\%$
+      of it on the $200$ most frequent codes of eICU, MIMIC-III and MIMIC-IV at the scored
+      cohort size. Plotted against raw step count, the recovery curves of the four clinical corpora nearly coincide, and the
+      non-clinical control does not (Section~\ref{sec:axis}). Twenty disease associations named
+      by the clinical literature saturate at the same step count (Table~\ref{tab:clinical}), and
+      the one-step collapse reappears on a published external checkpoint
+      (Appendix~\ref{sec:halo}).
+\item \textbf{The tail.} Visit length, code rarity and the recovery target stretch only the
+      tail of that curve. Longer visits and stricter targets move the crossing further out
+      along it, and rarer codes need more steps than the common ones
+      (Appendix~\ref{app:tail}). Read at the $95\%$ target, the budget grows sublinearly with
+      codes per visit across $28$ visit-length bands of four corpora, with a corpus-specific
+      exponent, and read at a stricter target or on held-out likelihood the exponent rises
+      (Section~\ref{sec:law}).
+\item \textbf{Transfer rule.} Mean codes per visit predicts the budget before any checkpoint
+      exists. Held out corpus by corpus, the fitted rule beats a best constant, always
+      autoregressing and a transferred confidence-adaptive sampler (Section~\ref{sec:law}).
+\end{enumerate}
+The rule tells the designer of a synthetic record generator how many decoding steps to build
+for before any model is trained, and the same co-occurrence score, run once over the generated
+cohort, tells whether that budget was enough.
+
+%--------------------------------------------------------------------------------------
+\section{Related Work}
+\label{sec:related}
+
+Appendix~\ref{app:related} reviews the literature in full. Published discrete record
+generators, whose stated purposes include phenotyping, cohort selection and risk modelling, sit
+at the two ends of the range of step counts between one-shot and one-code-per-step decoding,
+which we call the axis. HALO, PromptEHR and SynTEG are autoregressive
+\citep{theodorou2023synthesize, wang2022promptehr, zhang2021synteg}, and medGAN, EHRDiff and
+MedDiff are one-shot \citep{choi2017medgan, yuan2024ehrdiff, he2023meddiff}.
+\citet{yan2022multifaceted} observed from within this literature that per-code metrics can pass
+while joint structure fails.
+
+The axis itself is not new. The objective of absorbing-state discrete diffusion reduces to an
+any-order autoregressive likelihood \citep{ou2025radd}, and order-agnostic, blockwise and
+masked-diffusion models all decode at intermediate step counts \citep{hoogeboom2022ardm,
+arriola2025bd3lm, austin2021d3pm, lou2024sedd, sahoo2024mdlm, nie2025llada, uria2016nade}.
+Parallel decoding measured quality against the number of decoding iterations
+\citep{gu2018nonautoregressive, ghazvininejad2019maskpredict, chang2022maskgit}, and
+multi-label learning calls the two ends binary relevance and classifier chains
+\citep{read2011classifierchains, dembczynski2010pcc}. That literature establishes the axis. It
+does not say where a corpus's budget falls, and it gives no rule that predicts the budget
+before training.
+
+%--------------------------------------------------------------------------------------
+\section{Model}
+\label{sec:model}
+
+One network generates a patient record visit by visit and can be decoded at any number of steps
+per visit (Figure~\ref{fig:headline}, top). It has no latent variable.
+
+\paragraph{Architecture.} A visit consists of its diagnosis codes and, on the hospital corpora,
+a discretised age and two categoricals, gender and the in-hospital mortality flag. Synthea and
+MovieLens carry codes only. A visit embedder maps each earlier visit
+to one vector: the mean of its code embeddings, plus the embeddings of its age bin, its
+categoricals and its code count, followed by layer normalisation. The mean over codes makes the
+vector independent of code order. A history encoder, a four-layer eight-head transformer of width
+$256$ with strictly causal attention, runs over the visit vectors and returns a state $h_t$ that
+summarises the visits before visit $t$. Three linear heads read $h_t$ and predict whether another
+visit follows, the number of codes $m$ in visit $t$, and its age and categoricals. The visit
+therefore factorises as
+\begin{equation*}
+\begin{gathered}
+p(\text{visit}_t) \;=\; p(m \mid h_t)\; p(\text{age}, \text{cat} \mid h_t)\\[1pt]
+\times\; p(\text{codes} \mid m, \text{age}, \text{cat}, h_t),
+\end{gathered}
+\end{equation*}
+and the step count enters only the last factor. That factor is the any-order code head. Its
+inputs are a context vector and the set $R$ of the visit's codes emitted so far. The context
+vector is a linear map of $h_t$ concatenated with the embeddings of the visit's own count, age
+and categoricals. The head is a two-layer eight-head transformer over a short token sequence: the context vector,
+then one token per code in $R$, each the code's embedding plus a shared learned marker. The code
+tokens carry no positional encoding, so the output does not depend on the order of $R$. The
+output at the context position passes through a linear layer to one score per vocabulary code.
+Codes in $R$ are excluded and a softmax over the rest gives one distribution over the codes not
+yet emitted. A second linear layer on the same output gives independent per-code logits. This
+Bernoulli head serves only the one-step anchor. The model has $11.70$M parameters, $6.80$M of
+them in the code head.
+
+\paragraph{Training objective.} The code head is trained with random masking. For each training
+visit with $m$ codes, we draw $t$ uniformly from $1$ to $m$, reveal a uniformly random subset $R$
+of $t-1$ codes, run the head once, and sum the negative log-probability of every one of the
+$m-t+1$ codes outside $R$, scaled by $m/(m-t+1)$. In expectation over $t$ and over the subset,
+this is the any-order autoregressive likelihood of the visit \citep{uria2016nade,
+hoogeboom2022ardm}, the log-likelihood of the code set under a uniformly random emission order.
+The head therefore learns to predict any subset of a visit's codes from any other subset, which
+is what lets one checkpoint decode at every step count. The Bernoulli head is trained from the
+empty set with binary cross-entropy over the vocabulary. The count head, the continuation head
+and the age and categorical heads are trained with cross-entropy from $h_t$. The terms are
+summed with unit weights and optimised jointly with AdamW, and each run early-stops on held-out
+loss.
+
+\paragraph{Decoding.} Write $m$ for the number of codes in a visit and $K$ for the number of
+decoding steps used to emit them. To generate visit $t$, we sample the continuation flag, the
+count $m$, the age and the categoricals from their heads, form the context vector, and emit the
+$m$ codes in $K$ blocks. Block sizes are as even as possible ($11$ codes in $3$ blocks gives
+sizes $4$, $4$ and $3$) and $K$ is capped at $m$. At each step, the head is run once on the
+context and the codes emitted so far, those codes are excluded, and the next block is drawn from
+the resulting distribution without replacement by the Gumbel-top-$b$ rule. Codes in the same
+block come from one distribution and cannot condition on each other. The block is added to $R$
+and the head is run again, so a decode of $K$ steps re-conditions $K-1$ times, once after each
+block but the last. At $K=1$, all $m$ codes are drawn from the empty-set distribution, so they
+are conditionally independent given the history and the count. At $K=m$, each block holds one
+code and decoding is fully autoregressive in a random order. Everything else is identical at
+every $K$: the weights, the draw rule and the random-number stream for the count, continuation
+and demographic heads. The count is drawn before any code, so every step count shares one
+codes-per-visit distribution. At one step, we also report the Bernoulli head, the sigmoid
+multi-hot family that one-shot generators use, scored by the same count-matched draw. Every
+per-step comparison and every budget uses the categorical head.
+
+%--------------------------------------------------------------------------------------
+\section{Experimental Setup}
+\label{sec:measurement}
+
+\paragraph{Co-occurrence metric.} We ask how well a generator reproduces which codes appear
+together. For every pair of codes, we measure how much more often the two co-occur than they would
+if codes were drawn independently at the observed per-code rates, and we correlate that excess
+between real and synthetic data. Writing $p_j$ for the fraction of visits containing code $j$ and
+$P_{jk}$ for the fraction containing both,
+\begin{equation}
+\begin{gathered}
+\phi_{jk} \;=\; \frac{P_{jk} - p_j p_k}{\sqrt{p_j(1 - p_j)\,p_k(1 - p_k)}},\\[2pt]
+\varphi \;=\; \operatorname{corr}_{\,j<k}\!\left(\phi^{\text{real}}_{jk},\ \phi^{\text{syn}}_{jk}\right),
+\end{gathered}
+\label{eq:phi}
+\end{equation}
+over the $200$ codes most frequent in the real training split (Appendix~\ref{app:preproc}). The
+inner $\phi_{jk}$ is the correlation of two binary indicators, the normalised excess over the
+independent rate. The outer correlation asks whether the synthetic cohort ranks and scales those
+excesses like the real one. Throughout, we compare the co-occurrence score with
+the correlation between real and synthetic per-code rates (Table~\ref{tab:fidelity}), the
+standard fidelity metric of the synthetic-EHR literature. The co-occurrence score is ours, and
+Appendix~\ref{app:related} places it in the pairwise-correlation family of existing evaluation
+suites.
+
+\paragraph{The step budget.} The budget is a standard construction \citep{mnih2015human,
+taylor2009transfer}. We decode one checkpoint at each step count $K$ and score every cohort
+with a higher-is-better quality metric $Q$. We normalise the score between its two published
+extremes, one-step decoding $Q(1)$ and one-code-per-step decoding $Q_{\text{full}}$, so that
+$R(K)$ is the share of the gain from one step to fully sequential decoding that $K$ steps
+recover. The \emph{step budget} $K_{95}$ is the fewest steps that recover $95\%$ of that gain:
+\begin{equation}
+\begin{gathered}
+R(K) \;=\; \frac{Q(K) - Q(1)}{Q_{\text{full}} - Q(1)} \;\in\; [0,1],\\[2pt]
+K_{95} \;=\; \min\{\,K : R(K) \ge 0.95\,\}.
+\end{gathered}
+\label{eq:rk}
+\end{equation}
+Normalising by the gain between the two extremes makes budgets comparable across corpora
+whose ceilings differ (Appendix~\ref{app:corpora}), which the fit of Section~\ref{sec:law}
+requires. We read the budget off the seed-mean curve at the first grid interval that crosses
+the target, interpolating in log step count, and Appendix~\ref{app:gates} reports the
+pre-specified alternative that read it off a saturating fit.
+
+\paragraph{Likelihood instrument.} Held-out likelihood is scored under the same block schedule.
+One random ordering of a held-out visit's codes is split into the same blocks, and each block is
+scored from the distribution given the codes revealed before it. This is the any-order bound of
+\citet{hoogeboom2022ardm}, a lower bound on the exact likelihood (Equation~\ref{eq:nllk}). Every
+budget and the rule are read off co-occurrence, and likelihood is reported beside them.
+
+\paragraph{Corpora.} We use three de-identified public hospital datasets, MIMIC-III
+\citep{johnson2016mimic}, MIMIC-IV \citep{johnson2023mimiciv} and eICU \citep{pollard2018eicu},
+and the rule-based Synthea-COVID simulator \citep{walonoski2018synthea}. Together they span
+$5.5\times$ in codes per visit and $37\times$ in vocabulary. MovieLens-25M
+\citep{harper2015movielens} serves as a non-clinical control. A visit is one hospital admission
+and a code is one ICD-9-CM diagnosis recorded for it. Synthea emits SNOMED CT condition codes. As
+(visits, vocabulary, codes per visit): Synthea-COVID $(49{,}068;\ 178;\ 2.14)$, eICU
+$(139{,}628;\ 940;\ 4.04)$, MIMIC-IV $(289{,}528;\ 9{,}144;\ 9.99)$, MIMIC-III
+$(46{,}899;\ 6{,}519;\ 11.82)$, MovieLens-25M sessions $(115{,}000;\ 17{,}061;\ 19.98)$. Every
+preprocessing step, the patient-level split and the code-selection rule are in
+Appendix~\ref{app:preproc}. No record leaves the analysis environment.
+
+\paragraph{Scope.} We model diagnosis codes only, with no procedures, medications or labs, so a
+visit here means the set of diagnoses recorded for an encounter. Three corpora are critical care,
+so the sample is neither general inpatient nor ambulatory care. Synthea's combinations are
+whatever its hand-written modules encode, so it serves as the shortest-visit corpus and
+Appendix~\ref{app:gates} refits without it.
+
+\paragraph{Protocol.} Each trained model early-stops at its own held-out optimum ($9$k--$45$k
+steps at batch $64$, $3.5$--$19$ minutes on one A6000), so every run follows the same rule and
+token counts differ. Cohorts are generated at the real training split's patient count and scored
+at matched size. The score has not converged in cohort size even at $50$k visits, so no two
+numbers in this paper are compared across cohort sizes, apart from the one check that varies
+the size on purpose (Appendix~\ref{app:gates}). The share four steps recover falls as the
+cohort shrinks, so every budget is a statement at the size it was scored at. The $28$
+visit-length bands are eight
+fixed intervals of codes per visit, the same on every corpus (Appendix~\ref{app:preproc}). Six
+pre-specified controls were run before anything was fitted and all pass, with one
+qualification set out in Appendix~\ref{app:gates}.
+
+%--------------------------------------------------------------------------------------
+\section{Results}
+
+\subsection{Structure Along the Axis}
+\label{sec:premise}
+\label{sec:axis}
+
+\begin{table}[t]
+\caption{\textbf{Share of the co-occurrence gain recovered by step count, and the step budget at
+three recovery targets, by corpus.} The gain is from one-step to one-code-per-step decoding on
+the count-matched categorical head, Equation~\ref{eq:rk}, mean over seeds; values above one are
+seed noise past the ceiling. Each budget is read off the seed-mean co-occurrence curve where it
+crosses that target (Section~\ref{sec:measurement}). MovieLens is the non-clinical control. The
+last row is the range across the four clinical corpora.}
+\label{tab:recovery}
+\centering
+\scriptsize
+\setlength{\tabcolsep}{1.6pt}
+\begin{tabular}{lrrrrrrrr}
+\toprule
+ & Codes & \multicolumn{4}{c}{Share recovered at} & \multicolumn{3}{c}{Budget at target} \\
+\cmidrule(lr){3-6}\cmidrule(lr){7-9}
+Corpus & /visit & 2 & 3 & 4 & 8 steps & $90\%$ & $95\%$ & $99\%$ \\
+\midrule
+Synthea & 2.14 & 0.94 & 0.95 & 1.00 & 1.01 & $1.94$ & $2.77$ & $3.81$ \\
+eICU & 4.04 & 0.92 & 0.97 & 0.99 & 1.00 & $1.97$ & $2.52$ & $4.16$ \\
+MIMIC-IV & 9.99 & 0.85 & 0.93 & 0.97 & 0.99 & $2.53$ & $3.44$ & $6.89$ \\
+MIMIC-III & 11.82 & 0.80 & 0.92 & 0.95 & 0.99 & $2.85$ & $3.91$ & $7.95$ \\
+MovieLens & 19.98 & 0.21 & 0.31 & 0.39 & 0.62 & $23.68$ & $30.97$ & $38.02$ \\
+\midrule
+Range, clinical & & 0.14 & 0.06 & 0.04 & 0.02 & $0.91$ & $1.39$ & $4.14$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[t]
+\caption{\textbf{Co-occurrence agreement and step budgets by corpus.} MovieLens is the
+non-clinical control. The one-step column is the Bernoulli head. The per-code rate column gives
+the range over step counts. The two budget columns are read off co-occurrence and off held-out
+likelihood (Appendix~\ref{app:gates}) on the count-matched categorical head.}
+\label{tab:corpora}
+\centering
+\scriptsize
+\setlength{\tabcolsep}{1.5pt}
+\begin{tabular}{lrrrrrr}
+\toprule
+ & Codes & \multicolumn{2}{c}{Co-occurrence} & Per-code & \multicolumn{2}{c}{Step budget} \\
+\cmidrule(lr){3-4}\cmidrule(lr){6-7}
+Corpus & /visit & 1 step & All & rates & Co-occ. & Likelihood \\
+\midrule
+Synthea & $2.14$ & $0.865$ & $0.980$ & $0.985$--$0.990$ & $2.77$ & $4.50$ \\
+eICU & $4.04$ & $0.651$ & $0.970$ & $0.990$--$0.991$ & $2.52$ & $4.84$ \\
+MIMIC-IV & $9.99$ & $0.784$ & $0.971$ & $0.986$--$0.990$ & $3.44$ & $6.74$ \\
+MIMIC-III & $11.82$ & $0.584$ & $0.918$ & $0.987$--$0.993$ & $3.91$ & $7.11$ \\
+MovieLens & $19.98$ & $0.409$ & $0.987$ & $0.970$--$0.992$ & $30.97$ & $10.83$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{The axis.} Figure~\ref{fig:headline} (bottom left) is the central measurement, the
+count-matched categorical head on MIMIC-III. We find that co-occurrence agreement climbs
+steeply over the first few steps and saturates at a step budget under four, and that the second
+step alone recovers most of the gain between one-step and one-code-per-step decoding
+(Table~\ref{tab:recovery}). Over the same range the per-code rate correlation barely moves
+(Appendix~\ref{app:corpora}). The same holds on every clinical corpus (Table~\ref{tab:corpora}).
+Every clinical budget
+sits under four steps, and four steps clear the target on each of the three hospital corpora
+(Table~\ref{tab:recovery}). Plotted against raw step count, the recovery curves of the four
+clinical corpora nearly coincide (Figure~\ref{fig:headline}, bottom middle). Their spread at
+each step count is a small share of the gain from three steps on (Table~\ref{tab:recovery},
+last row). Rescaling step count by each corpus's budget leaves that agreement where it is, and
+rescaling by visit length makes the curves disagree (Appendix~\ref{app:collapse}). The
+non-clinical control climbs slowly across the whole range and never saturates. Every generated
+code is a real ICD-9 code, and codes per visit sit slightly under the real value at every step
+count (Appendix~\ref{app:corpora}). Neither history length nor reveal order explains the climb
+(Appendix~\ref{app:rivals}).
+
+\begin{table}[t]
+\caption{\textbf{Per-code rates, co-occurrence and documented disease associations by step
+count.} MIMIC-III, count-matched categorical head, three generation seeds; real data scores $1$
+throughout. Per-code rates and co-occurrence as in
+Table~\ref{tab:fidelity}. The twenty associations are disease pairs fixed by the clinical
+literature before any cohort was scored (Appendix~\ref{app:groups}), scored as the correlation of
+their strengths with real and as the share of the strongest that survive.}
+\label{tab:clinical}
+\centering
+\scriptsize
+\setlength{\tabcolsep}{2pt}
+\begin{tabular}{lrrrr}
+\toprule
+ & Per-code & Co- & \multicolumn{2}{c}{Documented associations} \\
+\cmidrule(lr){4-5}
+Steps & rates & occurrence & Agreement & Surviving \\
+\midrule
+1 & 0.987 & 0.546 & 0.624 & 0.747 \\
+4 \emph{(budget)} & 0.993 & 0.900 & 0.913 & 0.980 \\
+39 \emph{(full)} & 0.992 & 0.918 & 0.924 & 0.960 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Clinical associations.} Table~\ref{tab:clinical} scores the same cohorts against
+twenty disease associations documented in the clinical literature, none of them chosen by us
+(Appendix~\ref{app:groups}). Agreement with real per-code rates is high and flat at every step
+count. We find that agreement with the documented associations falls at one step and recovers by
+four, and so does the share of the strongest associations that survive. The budget read off our
+own score and the step count at which the documented associations saturate agree, which is the
+strongest evidence in the paper that the budget does not depend on our choice of score. The one
+utility task we ran, a train-on-synthetic mortality classifier tested on real patients, closes
+part of its gap to training on real data between one step and four (Appendix~\ref{sec:notfix}).
+We ran no phenotyping algorithm and fitted no risk model.
+
+\paragraph{One check.} We find that a single pairwise co-occurrence correlation, controlled for
+the per-code rates, separates one-step decoding from every multi-step decode by many seed
+standard deviations and resolves the successive step counts up to the knee
+(Appendix~\ref{app:corpora}). Three nulls built from real MIMIC-III visits that keep every
+per-code rate and destroy every combination score near the ceiling on the per-code rate
+correlation generators are validated on and recover only a small share of the joint structure
+(Appendix~\ref{app:decode}), so any statistic linear in the per-code rates is blind to
+combinations by construction (Appendix~\ref{app:groups}).
+
+\subsection{Scaling with Visit Length}
+\label{sec:law}
+
+\paragraph{The tail.} What visit length changes is the tail of the recovery curve. On eICU
+and MIMIC-IV, the share of the gain the second step recovers falls steadily as visits lengthen,
+and on MIMIC-III it is lowest on the longest bands. On the hospital corpora, four steps fall
+short of the target on the longest bands, and eight steps clear it on every band from five
+codes up (Table~\ref{tab:bandrecovery}). A stricter target reads the budget further along the
+same tail. On every clinical corpus, the budget at the ninety percent target sits under three
+steps and the budget at the ninety-nine percent target sits up to about twice the printed one,
+while the four clinical budgets stay within a few steps of each other at every target and the
+non-clinical control's sits far above them (Table~\ref{tab:recovery}). We find that the exponent
+of the fitted rule rises with the recovery target, and that on held-out likelihood, the stricter
+instrument, it is larger again at every target (Figure~\ref{fig:ladder}). The top of the ladder
+is the least determined reading, since a crossing at ninety-nine percent sits on the flat part of
+every curve, and the interval widens there (Table~\ref{tab:threshold}). The budget read off
+held-out likelihood is nearly twice the co-occurrence budget on every clinical corpus
+(Table~\ref{tab:corpora}), so we recommend doubling when likelihood is the target. Rarer codes
+stretch the tail in the same way. The most common frequency band saturates near four steps and every rarer
+band needs more (Appendix~\ref{app:tail}), and widening the scored vocabulary from the commonest
+hundred codes to the commonest five hundred raises the budget on the same cohorts
+(Appendix~\ref{app:gates}).
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{images/fig_ladder.pdf}
+\caption{\textbf{Scaling exponent against recovery target, on co-occurrence and on held-out
+likelihood.} Each point is the slope of one power form fitted across the $28$ visit-length bands
+whose budgets are read at that target; the ribbon resamples bands. Held-out likelihood uses the
+$25$ bands that carry it. The pre-specified target is marked. The jag past it is the two-code
+Synthea band, whose curve first crosses the stricter targets several grid points later.}
+\label{fig:ladder}
+\end{figure}
+
+\paragraph{Fitted rule.} One measurement on a trained checkpoint costs four decodes and under a
+minute per $10{,}000$ patients, and it yields one point. Figure~\ref{fig:headline} (bottom
+right) plots one such point for each of the $28$ visit-length bands, the visits of one corpus
+that hold a given number of codes, with the fitted rule solid and one code per step dashed.
+Fitting a power form over those bands gives
+\begin{equation}
+\begin{gathered}
+K_{95} \;=\; 1.51 \cdot m^{0.40},\\[1pt]
+\text{exponent interval } [0.28,\ 0.48],
+\end{gathered}
+\end{equation}
+the budget read off the co-occurrence score at the $95\%$ target, with the interval obtained by
+resampling the four corpora. The interval excludes $0$, so the budget grows with visit length,
+and it excludes $1$, so the growth is sublinear. A jackknife over corpora keeps both exclusions
+(Appendix~\ref{app:gates}). Against the $28$ bands, the rule misses by
+under a step at the median and by a few steps at worst, and held out it carries a typical error
+of about a step at a budget of four (Table~\ref{tab:rules}). Every alternative band set,
+functional form, estimator and budget-reading protocol we refit under leaves both bounds intact
+(Appendix~\ref{app:gates}).
+
+\paragraph{Per-corpus exponents.} Fitting each corpus separately on the same bands rejects a
+shared slope at the five percent level (test statistics in Appendix~\ref{app:gates}). We find
+that the four exponents spread widely (Table~\ref{tab:percorpus}) and that every one of them
+excludes $1$, so sublinearity holds in each corpus separately and how steeply the budget grows
+is corpus-specific. Synthea's interval also includes $0$, so across its five bands its budget
+does not measurably grow. The spread is larger than training noise, since re-training MIMIC-III
+moves its exponent by under half the between-corpus spread (Appendix~\ref{app:gates}).
+Where the pooled rule and a corpus's own fit disagree, the disagreement is of the same order as
+the held-out error the rule already carries.
+
+\begin{table}[t]
+\caption{\textbf{Held-out error of transferred step-count rules.} Each rule is fitted with one
+corpus held out and scored on it, and a step ratio of one is ideal. The dependence statistic is
+a Chow-Liu edge-weight sum (Appendix~\ref{app:rivals}). The last row is not held out. It shows
+what adaptation reaches when its threshold is tuned on the target corpus.}
+\label{tab:rules}
+\centering
+\scriptsize
+\setlength{\tabcolsep}{2.5pt}
+\begin{tabular}{lrrr}
+\toprule
+ & Held-out & Worst & Median \\
+Rule & RMSE ($\log$) & corpus & step ratio \\
+\midrule
+\textbf{Fitted rule} & $\mathbf{0.247}$ & 0.368 & 1.08 \\
+\quad Hospital corpora only & 0.265 & \textbf{0.355} & 1.20 \\
+\quad + dependence statistic & 0.281 & 0.360 & \textbf{0.93} \\
+Best constant step count & 0.434 & 0.596 & 1.20 \\
+Adaptive, transferred $\tau$ & 0.743 & 1.018 & 0.69 \\
+Always autoregress & 0.957 & 1.121 & 2.58 \\
+\midrule
+\emph{Adaptive, $\tau$ tuned on target} & \emph{0.169} & \emph{0.322} & \emph{0.93} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Fitting the transfer rule.} One fit is involved. Within a band, the score is measured
+at each step count and the budget is read where the seed-mean curve crosses the target, which
+turns each band's curve into one number with nothing fitted to it. Across bands, each band
+becomes one point, its mean codes per visit $m$ against its budget $K_{95}$, and we regress
+$\log K_{95}$ on $\log m$ by unweighted least squares over the $28$ points. The interval on the
+exponent resamples the four corpora with replacement and refits, because $16$ of the $28$ bands
+come from one institution. To test transfer to an unseen corpus, we hold out one corpus at a
+time, refit the same regression on the other three corpora's bands, and score the refit rule on
+the held-out corpus's bands by the log-scale error and by the median of predicted over measured
+budget (Table~\ref{tab:rules}). The best constant is the geometric mean of the training bands'
+budgets, and always autoregressing predicts $K = m$. With four held-out corpora, we can claim an
+ordering only. We find that the fitted rule's held-out error is below the best constant's on
+every corpus and in the aggregate, and that always autoregressing uses many more steps than
+needed at the median. The rule that adds a dependence statistic is compared in
+Appendix~\ref{app:rivals}.
+
+\paragraph{Adaptive decoding.} The rule picks the step count before training from a corpus
+statistic. The natural rival picks it at inference from the model's own confidence, so we built
+one, the confidence-ordered reveal of MaskGIT \citep{chang2022maskgit} with a threshold $\tau$,
+which commits every still-unemitted code whose probability clears $\tau$ and then
+re-conditions. At the budget the rule recommends, we find that adapting ties scheduling at
+matched step count on both corpora we ran it on, and that below the knee it recovers more than
+a fixed schedule. Its threshold is a per-corpus parameter whose right value varies widely
+across the four corpora, so transferred it does worse than a constant, and tuned on the target
+corpus it beats our rule (Table~\ref{tab:rules}; per-point numbers in Appendix~\ref{app:rivals}).
+With a checkpoint and a minute available, measuring is the better choice. The rule is for when neither is available.
+
+\paragraph{Capacity and seeds.} We swept the code head over a $4\times$ range of widths at a
+fixed history encoder, and we trained MIMIC-III three times from independent initialisations
+and re-read every visit-length band on each. We find that capacity raises the ceiling and
+barely moves the budget, by a fraction of a step across the width sweep, which is less than the
+spread between corpora (Table~\ref{tab:width}). The median across-band training-seed standard
+deviation of the budget is a fraction of a step, and the training-seed spread of MIMIC-III's own
+exponent is under half the spread between corpora, so the heterogeneity is not training noise
+alone (Appendix~\ref{app:width}). The measured
+range is three widths at two generation seeds, plus three training re-runs on one corpus, and
+the invariance claim is limited to that range.
+
+%--------------------------------------------------------------------------------------
+\section{Conclusion}
+
+The number of decoding steps a visit's diagnosis codes need is small, and it is nearly the same
+on every clinical corpus we measured. One re-conditioning recovers most of the co-occurrence
+structure that one-code-per-step decoding buys, and about four steps recover the target on the
+common codes of eICU, MIMIC-III and MIMIC-IV at the cohort size we score. Visit length, code
+rarity and the recovery target
+stretch only the tail of that curve. Where a checkpoint exists, measure it and round up, and
+double it where held-out likelihood is the target (Appendix~\ref{app:gates}). Where none does,
+mean codes per visit predicts the budget to within a stated error.
+
+One model makes the measurement. An any-order code head, trained once and decoded at every
+block count, covers the space between one-shot and one-code-per-step generation with one set of
+weights, so the step count is the only thing that varies along the axis. Disease associations
+documented in the clinical literature, fixed before any cohort was scored, saturate at the same
+step count as our rate-controlled co-occurrence score, so the budget does not depend on our
+choice of score. Across the code-head widths and training seeds we swept, it moves by a fraction
+of a step (Appendix~\ref{app:width}), so within this model family we read it as a property of
+the data.
+
+Read at the ninety-five percent target, the tail gives a budget that grows as a power of visit
+length with an exponent below one in every corpus, and the exponent is corpus-specific. Read at
+a stricter target or on held-out likelihood, the same tail gives a larger budget and a steeper
+exponent, and on a non-clinical record corpus the curve has no knee. The pooled fit is a
+transfer rule with a stated held-out error. Held out corpus by corpus, it beats a best constant,
+always autoregressing, and a transferred confidence-adaptive sampler.
+
+The rule can guide the design of future synthetic record generators. A one-shot head loses
+co-occurrence that extra capacity does not restore (Appendix~\ref{app:width}), and a
+one-code-per-step generator spends several times the steps a visit needs, so on published
+external weights the budget cuts head calls per visit several-fold with no quality difference
+we could resolve (Appendix~\ref{sec:halo}). A generator that emits a visit's codes in a few
+blocks, re-conditioning between them, sits at the knee. More steps do not change structure
+across visits (Appendix~\ref{sec:notfix}). Limitations are set out in
+Appendix~\ref{app:limitations}.
+
+This paper adds a step budget to synthetic health records. To our knowledge, it is the first to analyze the whole decoding axis for diagnosis codes and score that axis against joint structure. A practitioner can set the budget before training and choose a decoding schedule with evidence in hand.
+\label{sec:endofbody}
+
+
+%--------------------------------------------------------------------------------------
+\iffinal
+\acks{TODO camera-ready: acknowledgments (do not count toward the page limit).}
+\fi
+
+% jmlr.cls sets \bibliographystyle{plainnat} itself.
+\bibliography{example_paper}
+
+\appendix
+
+\section{Limitations}
+\label{app:limitations}
+
+\paragraph{Scope.} The rule is measured on clinical code data only (Appendix~\ref{sec:domain}),
+and within it Appendix~\ref{sec:notfix} bounds what more steps change. The co-occurrence score is
+computed on the $200$ most frequent codes, and the budget grows with coverage. Scored on $100$ to
+$500$ codes, the same cohorts' budget doubles (Appendix~\ref{app:gates}), so ``about four'' is a
+statement about the common codes and the tail needs more (Appendix~\ref{app:tail}). It is also a
+statement at the training split's cohort size, since the share four steps recover falls as the
+cohort shrinks (Appendix~\ref{app:gates}). We measure
+fidelity at the corpus level and never by patient subgroup. The generators this work is aimed at
+are one to three orders of magnitude larger than the models we swept. Over the $4\times$ range we
+did sweep, the budget falls by a fraction of a step and the ceiling rises (Table~\ref{tab:width}),
+and we do not extrapolate.
+
+\paragraph{One-step anchor.} Our one-step head has codes independent given the history and the
+count. A published one-shot generator with a per-visit latent sits above that point, and the one
+we placed is about a tenth of the axis higher (Appendix~\ref{app:decode}).
+
+\paragraph{Corpus dependence.} The three real corpora are, to our knowledge, the public
+de-identified hospital datasets with per-visit diagnosis sets at this scale. Sixteen of the $28$
+visit-length bands come from one institution over overlapping years (Table~\ref{tab:percorpus}),
+which is why Section~\ref{sec:law} reports the interval obtained by resampling corpora. The two
+held-out folds that share an institution have no such correction, and eICU is the only
+independent held-out corpus. The four corpora also do not share an exponent
+(Section~\ref{sec:law}). Sublinearity holds in all four, with per-corpus intervals that are wide
+(Table~\ref{tab:percorpus}). Synthea's own interval does not exclude zero, so growth with visit
+length rests on the pooled fit and on the three hospital corpora. The pooled fit is unweighted
+over bands whose scored sizes span two orders of magnitude (Table~\ref{tab:bands}), and
+adjusting for band size leaves the exponent in place (Appendix~\ref{app:gates}). Every corpus
+but MIMIC-III is trained once, so the
+training-seed spread of the exponents is measured on one corpus only.
+
+\paragraph{Linear statistics.} The blindness argument of Section~\ref{sec:premise} covers
+statistics linear in the per-code rates. A discriminative two-sample test, which we did not run,
+would plausibly separate our permutation nulls from real data.
+
+\paragraph{Unrun baselines.} Efficiency is small in absolute terms, since the whole span costs
+under a minute per $10{,}000$ patients on MIMIC-III (Appendix~\ref{app:corpora}). The result is a
+measurement of how much within-visit structure needs sequential decoding, made on one checkpoint.
+The efficiency corollary is scoped to samplers at the scale of published weights, where the budget
+gives a measured several-fold speedup (Appendix~\ref{sec:halo}). Every privacy instrument we
+applied is at its floor (Appendix~\ref{app:privacy}). The post-hoc dynamic-programming schedule of
+\citet{hoogeboom2022ardm}, which uses information our rule does not, was not run. We tested one
+threshold sampler, and a better adaptive scheme may exist.
+
+\section{Extended Related Work}
+\label{app:related}
+
+\paragraph{Axis origins.} Order-agnostic autoregressive diffusion \citep{hoogeboom2022ardm}
+trains one network over random orders and decodes in fewer steps than there are tokens, with its
+schedule chosen by dynamic programming after training. Block diffusion \citep{arriola2025bd3lm}
+makes block size the explicit interpolation parameter. The objective of absorbing-state discrete
+diffusion reduces to an any-order autoregressive likelihood \citep{ou2025radd}. This identity is
+what lets one checkpoint span the axis. Because such a model is an any-order model, unmasking $k$
+tokens in one step commits $k$ conditionally independent items, so a model emitting $512$ tokens
+in $128$ steps sits at four per block on the axis of Figure~\ref{fig:headline}. D3PM
+\citep{austin2021d3pm}, SEDD \citep{lou2024sedd}, MDLM \citep{sahoo2024mdlm} and LLaDA
+\citep{nie2025llada} belong to this family. Order-agnostic training goes back to NADE
+\citep{uria2016nade} and XLNet \citep{yang2019xlnet}. Blockwise parallel decoding
+\citep{stern2018blockwise} and speculative decoding \citep{leviathan2023speculative} trade steps
+for parallelism under an exactness constraint. The ``sampling steps'' setting of continuous
+diffusion \citep{kotelnikov2023tabddpm, zhang2023mixed, yuan2024ehrdiff} is a different quantity,
+a numerical-integration parameter that does not change what conditions on what.
+
+\paragraph{Record generators.} Discrete per-visit code generators such as HALO
+\citep{theodorou2023synthesize}, PromptEHR \citep{wang2022promptehr} and SynTEG
+\citep{zhang2021synteg} are autoregressive and sit at the one-code-per-step end. One-shot
+multi-hot and binarised-matrix generators such as medGAN \citep{choi2017medgan}, EHRDiff
+\citep{yuan2024ehrdiff} and MedDiff \citep{he2023meddiff} emit the whole visit in a single step.
+EHR-Safe \citep{yoon2023ehrsafe} and DoppelGANger \citep{lin2020doppelganger} handle
+heterogeneity through sequential GANs, and Med-BERT \citep{rasmy2021medbert} anchors the
+masked-encoder lineage. To our knowledge, none has been instantiated strictly between the two
+ends. Our score belongs to the pairwise-correlation-difference family
+\citep{goncalves2020synthetic} and turns medGAN's distinction between marginal and joint fidelity
+into a score. \citet{yan2022multifaceted} state from within the synthetic-EHR literature that
+per-code metrics can pass while joint structure fails, and their suite carries a column-wise
+correlation metric. General-purpose suites \citep{qian2023synthcity} encode the same split. Our
+contribution is the combination. We correlate $\phi$ coefficients over pairs, so the per-code
+rates are controlled for by construction. We match the code count at decode time, so emission
+density cannot move the score. We add the gain-over-null form, and we use the score to set a step
+budget. The observation that autoregressive factorisation imposes an arbitrary order on an
+unordered set is due to \citet{vinyals2016order}.
+
+\paragraph{Budget metrics.} The step budget combines two standard devices. The normalised
+recovery $R(K)$ has the form of the human-normalised score of \citet{mnih2015human}, which places
+an agent between a random anchor and a human anchor. Reading the fewest steps that reach a fixed
+share of the recovery is the time-to-threshold measure of the transfer-learning literature
+\citep{taylor2009transfer}, where a threshold is set on a learning curve and the steps needed to
+cross it are compared. Quality-against-steps curves are the standard comparison for diffusion
+samplers, reported as the function evaluations needed to reach a quality target
+\citep{song2021ddim, lu2022dpmsolver}, and for parallel decoders, reported as quality against
+iteration count \citep{ghazvininejad2019maskpredict, chang2022maskgit}. None of these normalises
+between two published model families or fits how the threshold crossing scales with a corpus
+statistic, which is what Section~\ref{sec:law} adds.
+
+\paragraph{Parallel decoding.} Non-autoregressive translation named the failure of items
+committed together the multimodality problem \citep{gu2018nonautoregressive}. Mask-Predict
+\citep{ghazvininejad2019maskpredict} and MaskGIT \citep{chang2022maskgit} plotted quality against
+the number of parallel-decoding iterations on sequences and image grids and found that few
+iterations suffice, and MaskGIT's confidence-ordered reveal is the adaptive rival
+Section~\ref{sec:law} builds. In multi-label learning, binary relevance against classifier chains
+\citep{read2011classifierchains, dembczynski2010pcc} is one-shot against sequential set emission.
+None of these measures a set with a documented joint structure, and none fits how the budget grows
+with visit length.
+
+\section{Practitioner Summary}
+\label{app:box}
+
+Table~\ref{tab:box} collects the practitioner-facing answers of the body in one place.
+
+\begin{table*}[t]
+\footnotesize
+\caption{\textbf{Practitioner summary.} Rows are decisions a practitioner faces, and the answers
+are what we measured. Each cell is traced to a file, column and aggregation in the supplementary
+traceability table.}
+\label{tab:box}
+\centering
+\setlength{\tabcolsep}{5pt}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.17\linewidth}p{0.80\linewidth}@{}}
+\toprule
+\textbf{The question} & \textbf{The answer} \\
+\midrule
+How many steps, and to recover what? &
+On the $200$ most frequent codes, $1.51\,m^{0.40}$ for $m$ codes per visit, about \textbf{four}
+at MIMIC scale ($3.91$ measured, $4.06$ predicted by the printed rule), to recover $95\%$ of
+full-sequential co-occurrence (an agreement of $0.90$ against a full-sequence ceiling of $0.918$).
+Every visit-length band restriction we refit under leaves the prediction between $4.05$ and $4.16$.
+\textbf{Three choices move it}: the recovery target ($3.04$ steps for $90\%$, $7.91$ for $99\%$),
+the instrument (on held-out likelihood, $7.11$) and the cohort size, since the share four steps
+recover falls as the cohort shrinks (Table~\ref{tab:cohortsize}). Use the fitted rule in place of the square root
+of $m$, which gives $4.06$ against $3.44$ at $m = 11.82$ and $2.05$ against $1.46$ at $m = 2.14$,
+where $2.77$ is measured, and the exponent is specific to the $95\%$ target
+(Figure~\ref{fig:ladder}). \\
+\addlinespace[1pt]
+How much does the first re-conditioning buy? &
+Most of the gain. On the three hospital corpora the second step recovers most of the one-step
+to one-code-per-step gain and the fourth step recovers the target (Table~\ref{tab:recovery}). On
+the longest visits the second step's share is smaller and eight steps clear the target
+(Table~\ref{tab:bandrecovery}). \\
+\addlinespace[1pt]
+How does the budget move with visit length? &
+Slowly. At the $95\%$ target, doubling a visit's codes multiplies the rule's budget by
+$2^{0.40} = 1.32$, and the codes committed per block grow with the visit
+(Table~\ref{tab:bands}, Figure~\ref{fig:law}); at thirty codes the corpora differ most. The rule
+is measured from about two to thirty codes per visit and is best determined from five up. \\
+\addlinespace[1pt]
+What if I am unsure? &
+\textbf{Round up.} Doubling the budget is the recommended rule. Going from one step to two adds
+$0.30$ in agreement and going from four to eight adds only $0.014$ more, but on held-out
+likelihood that same doubling closes $84\% \to 96\%$ of the gap. The whole span costs
+$3.8$--$47.1$\,s per $10{,}000$ patients, so under-spending is costly and over-spending is nearly
+free. \\
+\addlinespace[1pt]
+Does my domain have a knee? &
+Four decodes of one checkpoint locate it with no retraining, and reading the budget off held-out
+likelihood needs forward passes only. Do this before trusting the rule, because on a non-clinical
+record corpus there is no knee and the rule under-predicts by $6.2\times$. \\
+\addlinespace[1pt]
+How do I know it worked? &
+One pairwise co-occurrence check, controlled for the per-code rates, over the generated cohort.
+No per-code rate detects this failure, and neither does any statistic linear in them. \\
+\addlinespace[1pt]
+What will more steps not fix? &
+Structure across visits. Repetition and persistence between visits improve by about a fifth and
+then stop, staying $3.4$--$4.1\times$ under-generated. Inter-visit timing and infilling do not
+move. \\
+\addlinespace[1pt]
+Should I just use adaptive decoding? &
+Not as a substitute for setting a budget. A confidence-adaptive sampler ties a fixed schedule at
+matched step count on both corpora we ran it on. Its threshold is itself a per-corpus parameter
+whose right value varies fifteenfold across our four corpora, so transferring it does worse than
+transferring a constant. It is worth having when you are stuck below the knee, where it recovers
+more than a fixed schedule at the same cost (Appendix~\ref{app:rivals}). \\
+\addlinespace[1pt]
+I run a sequential generator &
+On published external weights, $425$ head calls per visit drop to $103$ for a measured $3.7\times$
+speedup. At this cohort size and one generation seed, we resolve no quality difference, and we do
+not claim there is none (Appendix~\ref{sec:halo}). \\
+\addlinespace[1pt]
+I care about rare codes &
+A budget set from the corpus mean under-serves the tail. The commonest frequency band saturates
+near four steps and rarer frequency bands at $5.1$--$22.3$, which we read only as a separation between the
+commonest band and the rest (Appendix~\ref{app:tail}). \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\section{Datasets and Preprocessing}
+\label{app:preproc}
+
+\paragraph{MIMIC-III.} One row per hospital admission: the admission's ICD-9-CM diagnosis codes
+as an unordered set, the patient's gender and age at admission, and the in-hospital mortality
+flag; admissions are ordered by time within a patient. $36{,}653$ patients, $48{,}205$ admissions,
+$6{,}558$ distinct codes ($6{,}519$ in the training split).
+
+\paragraph{MIMIC-IV.} Built from the \texttt{hosp} module (version 2.0): \texttt{diagnoses\_icd}
+restricted to rows with \texttt{icd\_version = 9}, so the vocabulary is ICD-9-CM throughout and
+directly comparable to MIMIC-III's; admissions carrying only ICD-10 codes are dropped without
+mapping. A visit is one \texttt{hadm\_id}; age is \texttt{anchor\_age}; the label is
+\texttt{hospital\_expire\_flag}. $131{,}136$ patients, $291{,}814$ admissions, $9{,}155$ distinct
+ICD-9 codes ($9{,}144$ in the training split), more than MIMIC-III's because the ICD-9 era of
+MIMIC-IV covers more admissions.
+
+\paragraph{eICU.} From \texttt{diagnosis.csv} (version 2.0), the \texttt{icd9code} column only,
+which is comma-separated and mixes ICD-9 and ICD-10 strings: each token is upper-cased, its
+decimal point removed (\texttt{414.00} becomes \texttt{41400}) and kept only if it matches the
+ICD-9 pattern; ICD-10 tokens are dropped and the free-text \texttt{diagnosisstring} is never
+used. A visit is one hospital admission (\texttt{patienthealthsystemstayid}), the union of its
+ICU stays' codes; ages recorded as ``$>89$'' become $90$; patients of unknown gender or age are
+dropped. $118{,}728$ patients, $140{,}836$ admissions, $941$ distinct codes ($940$ in the
+training split).
+
+\paragraph{Synthea-COVID.} The $10{,}000$-patient COVID-19 release of the Synthea simulator,
+\texttt{conditions.csv} only: a visit is one (patient, condition start date) group and its codes
+are the SNOMED~CT condition codes Synthea emits; no demographics are modelled. $12{,}165$
+patients, $53{,}542$ visits, $178$ distinct codes. Its co-occurrence structure is whatever its
+hand-written disease modules encode, which is why Appendix~\ref{app:gates} refits without it.
+
+\paragraph{MovieLens-25M.} $40{,}000$ users drawn at random (seed $0$) after dropping films with
+fewer than $20$ ratings; a user's ratings are cut into sessions wherever consecutive ratings are
+more than one day apart; sessions with fewer than two ratings are dropped, and at most $32$
+sessions per user and $40$ films per session are kept. A user plays the role of a patient, and
+each session is a visit whose code set is the films rated in it. Rating values and the order of
+ratings inside a session are discarded, and a session over the cap keeps its earliest $40$
+films, since users rate in bulk sittings that reach thousands of films. $118{,}382$ sessions,
+$17{,}108$ distinct films ($17{,}061$ in the training split).
+
+\paragraph{Split and seeds.} Every corpus holds out $1{,}000$ patients (users), chosen by one
+fixed-seed shuffle of the sorted patient identifiers; the same split is written to disk and
+re-derived identically by training, generation and scoring. Every number in the paper is computed
+against the training split unless it says held-out. Each corpus is trained once (seed $0$) except
+MIMIC-III, which is trained three times (Appendix~\ref{app:width}); every ``seed spread'' not
+labelled a training seed is over generation seeds.
+
+\paragraph{Undefined pairs.} The co-occurrence score is computed over the $200$ codes that appear
+in the most training-split visits, ties broken by code string; the synthetic cohort plays no part
+in choosing them. A pair's $\phi_{jk}$ is undefined when either code has rate $0$ or $1$ in a
+cohort; such pairs are dropped from the correlation pairwise and never imputed. The rate
+correlation generator papers report is computed over the union of the real and synthetic
+vocabularies, following those papers.
+
+\paragraph{Visit-length bands.} Eight fixed intervals of codes per visit, the same on every
+corpus, widened toward the tail because MIMIC-III has few visits past $25$ codes. A band is kept
+when the corpus has at least $300$ real training visits in it, which gives $8$, $8$, $7$ and $5$
+bands on MIMIC-III, MIMIC-IV, eICU and Synthea. The whole cohort is decoded and only visits inside
+the band are scored, so a band's step count is $\min(K, m)$ per visit. Table~\ref{tab:bands}
+lists each band's mean codes per visit and the number of scored synthetic visits.
+
+\begin{table}[t]
+\caption{\textbf{The $28$ visit-length bands.} Mean codes per visit and scored synthetic visits
+per band and corpus; a dash marks a band the corpus has too few visits to keep.}
+\label{tab:bands}
+\centering
+\scriptsize
+\setlength{\tabcolsep}{1.3pt}
+\begin{tabular}{lrrrrrrrr}
+\toprule
+ & \multicolumn{2}{c}{MIMIC-III} & \multicolumn{2}{c}{MIMIC-IV} & \multicolumn{2}{c}{eICU} & \multicolumn{2}{c}{Synthea} \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}\cmidrule(lr){6-7}\cmidrule(lr){8-9}
+Band & Codes & Visits & Codes & Visits & Codes & Visits & Codes & Visits \\
+\midrule
+$1$--$2$ & 1.7 & 1{,}035 & 1.6 & 23{,}922 & 1.4 & 67{,}010 & 1.1 & 37{,}378 \\
+$3$--$4$ & 3.6 & 3{,}073 & 3.5 & 31{,}619 & 3.4 & 32{,}268 & 3.5 & 1{,}986 \\
+$5$--$6$ & 5.5 & 5{,}355 & 5.5 & 29{,}691 & 5.4 & 15{,}420 & 5.5 & 3{,}572 \\
+$7$--$9$ & 8.3 & 12{,}674 & 8.0 & 36{,}567 & 7.8 & 9{,}340 & 7.7 & 2{,}311 \\
+$10$--$13$ & 11.4 & 8{,}407 & 11.4 & 32{,}606 & 11.2 & 4{,}315 & 11.0 & 995 \\
+$14$--$18$ & 15.8 & 7{,}373 & 15.7 & 21{,}982 & 15.6 & 1{,}777 & -- & -- \\
+$19$--$25$ & 21.3 & 4{,}545 & 21.3 & 10{,}823 & 21.3 & 750 & -- & -- \\
+$26$--$39$ & 30.1 & 1{,}694 & 30.2 & 4{,}168 & -- & -- & -- & -- \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Controls and Sensitivity}
+\label{app:gates}
+
+The gates, the three functional forms, the $95\%$ threshold and the visit-length band set were fixed in the
+analysis plan and in the gate script before any curve was fitted, and they ship with the code. No
+public registry was used, so we describe the analysis as pre-specified and do not call it
+pre-registered.
+
+\paragraph{Budget reading.} Every budget in this paper is read directly off the seed-mean curve.
+The score is averaged over seeds at each grid step count and normalised by the curve's own first
+and last grid points (Equation~\ref{eq:rk}), and the budget is the point inside the first grid
+interval whose upper end reaches the target, interpolated linearly in log step count. The same
+reading applies to every cohort, band, width and instrument, and a budget read this way never
+exceeds the grid. The pre-specified protocol read each budget off a saturating curve fitted to
+the band, with three forms fixed in advance, \emph{coverage}
+$1 - \bigl(1 - \tfrac{K-1}{m-1}\bigr)^{\beta}$, \emph{power} $1 - cK^{-\alpha}$ and
+\emph{exponential} $1 - e^{-(K-1)/\kappa}$, and the budget taken from the form with the lowest
+fit error. We report the direct reading because it needs no per-band fit; the pre-specified
+route gives the same exponent within the rule's interval, $1.38\,m^{0.43}$ with clustered
+interval $[0.22, 0.61]$ and $3.97$ steps at MIMIC-III scale, and a larger fit error against the
+bands (Table~\ref{tab:bandsets}).
+
+\paragraph{Block likelihood.} Held-out likelihood is the paper's second instrument, scored under
+the same block schedule as the decode; the paper's budgets and rule are read off co-occurrence,
+and this appendix reports the likelihood readings beside them. For a held-out visit with code set $S$, $|S| = m$, draw one
+ordering $\sigma$ of $S$, split it into the blocks $B_1, \dots, B_K$ of the schedule, and write
+$R_{j-1}$ for the codes in the blocks before $j$. The instrument is
+\begin{equation}
+\begin{gathered}
+\mathrm{NLL}_K(S) \;=\; -\sum_{j=1}^{K} \sum_{s \in B_j} \log q\bigl(s \mid R_{j-1}\bigr),\\[2pt]
+\log p(S) \;\ge\; \log m! \;+\; \mathbb{E}_{\sigma}\bigl[-\mathrm{NLL}_K(S)\bigr],
+\end{gathered}
+\label{eq:nllk}
+\end{equation}
+where $q$ is the head's distribution over the vocabulary with the revealed codes masked out and
+renormalised, so every code in a block is scored from one distribution, which is the independence
+a block imposes. The inequality is Jensen's over the $m!$ orderings. The $\log m!$ term does not
+depend on $K$ and cancels in $R_{\text{NLL}}(K) = (\mathrm{NLL}_1 -
+\mathrm{NLL}_K)/(\mathrm{NLL}_1 - \mathrm{NLL}_m)$, so the per-code number the tables report
+omits it. At $K = m$, the sum is the any-order autoregressive bound \citep{uria2016nade,
+hoogeboom2022ardm}, and at $K = 1$, it is the factorised score from the empty revealed set. It is
+a bound on the exact likelihood, and one ordering per visit is scored.
+
+\paragraph{Ground-truth self-test.} A tree-structured Ising source at $|V| = 12$ with an exact
+Bayes-optimal head computed by enumeration is run through the real block-scoring path at $m > 1$
+and several $K$. The full path is used because a smooth but wrong curve looks like success by
+eye. The result is $\max |R_{\text{model}} - R_{\text{exact}}| = 0.0066$ against a $0.05$
+tolerance, with the trained model $0.0019$ nats/code from Bayes-optimal, so the agreement does not
+reflect under-training.
+
+\paragraph{Negative control.} $R(K)$ is computed on a scrambled-marginals null. With no joint
+structure, there is no advantage to recover, so the recovered gain must be indistinguishable from
+zero. It is against the held-out reference ($-0.014$, seed SD $0.005$) and it is not against the
+training reference ($+0.109$). The difference is the memorisation of the training split noted in
+Section~\ref{sec:measurement}. The residual held-out NLL range on the null, $0.031$ nats/code
+against the real corpus's $0.503$, is the count-conditioning floor. Our head conditions on $m$,
+and conditioning on $m$ couples codes even in an independent source.
+
+\paragraph{Noise floor.} The endpoint range is $0.334$ and the largest endpoint seed SD is
+$0.0256$, a ratio of $13.0$ against a required $5$.
+
+\paragraph{Ceiling.} Two disjoint halves of the real training split score $0.941$ against each
+other on the same metric at $23{,}394$ visits, so the metric's own real-versus-real reading at
+finite cohort size is below $1$. Most of the gap between the full-sequence ceiling
+(Table~\ref{tab:fidelity}) and $1$ is finite-sample, and no number in this paper is compared
+across cohort sizes apart from the check below.
+
+\paragraph{Cohort size.} The budgets are read at the training split's patient count, and the
+score has not converged there, so we re-read the share four steps recover on nested subsamples
+of the same MIMIC-III cohorts at that size, half of it and a quarter of it, with the real
+reference subsampled by the same rule and the scored codes fixed (Table~\ref{tab:cohortsize}).
+We find that both endpoints fall as the cohort shrinks and that the one-step endpoint falls
+faster, so the gain widens and the share four steps recover falls below the target at the two
+smaller sizes. A budget read on a smaller cohort is therefore larger than one read at the
+training split's size, and every budget in this paper is a statement at the size it was
+scored at.
+
+\begin{table}[t]
+\caption{\textbf{Co-occurrence agreement and the four-step share by cohort size on MIMIC-III.}
+Nested subsamples of the same three generation-seed cohorts (train seed $0$), scored against
+the real training split subsampled to the same patient count over the fixed $200$-code set;
+mean over seeds, with the per-seed range of the share.}
+\label{tab:cohortsize}
+\centering
+\scriptsize
+\setlength{\tabcolsep}{2pt}
+\begin{tabular}{rrrrrrl}
+\toprule
+Patients & Visits & 1 step & 4 steps & 39 steps & Share at 4 & Per seed \\
+\midrule
+35{,}653 & 46{,}899 & 0.523 & 0.894 & 0.912 & 0.954 & 0.953--0.955 \\
+17{,}826 & 23{,}263 & 0.474 & 0.857 & 0.881 & 0.940 & 0.928--0.948 \\
+8{,}913 & 11{,}513 & 0.410 & 0.795 & 0.827 & 0.924 & 0.917--0.932 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Scored vocabulary.} The co-occurrence score is computed on the $200$ most frequent
+codes. Re-scoring the same MIMIC-III cohorts (train seed $0$, three generation seeds, the full
+step grid) on the $100$, $200$ and $500$ most frequent codes moves the level, from $0.939$ to
+$0.912$ to $0.829$ at full sequence, and moves the budget too. Read the same way,
+$K_{95}$ is $2.95$, $3.89$ and $5.55$ steps, with per-seed spreads of $0.12$, $0.03$ and $0.25$.
+The budget therefore roughly doubles as the scored set widens from the commonest hundred codes to
+the commonest five hundred, in the direction Appendix~\ref{app:tail} reports for the frequency
+bands, where rarer codes need more steps. ``About four'' is a statement about the common codes.
+The rule over the $28$ visit-length bands is fitted at $200$ codes throughout, so this changes its
+scope and leaves its exponent unchanged.
+
+\paragraph{Axis identity.} $K{=}1$ must land in the tolerance band of a natively factorised model and
+$K{=}m$ in the tolerance band of a natively autoregressive model; otherwise $K$ is confounded with
+the training objective. Both hold, with gaps of $0.72$ and $1.55$ seed SD, where the tolerance band
+is the seed SD at the $K$ being compared ($0.030$ at $K{=}1$, $0.0062$ at $K{=}m$).
+
+\paragraph{Density match.} All $K$ settings share one codes-per-visit distribution: max KS across
+$K$ $= 0.0082$ ($p \ge 0.10$ everywhere), $11.41$--$11.45$ codes/visit, $0\%$ empty visits at
+every $K$. Generation uses two RNG streams so that changing $K$ cannot shift the structural draws
+through RNG alignment. The other factors of the model are faithful and near-invariant, as they
+should be since the step count does not touch them: age KS $0.022$--$0.025$, gender $L_1$
+$0.074$--$0.089$, expire-flag $L_1$ $0.116$--$0.123$ across the grid (Appendix~\ref{sec:notfix}).
+
+\paragraph{Cross-visit invariance.} Max KS on visit counts across $K$ $= 0.0053$; code-recurrence
+spread $0.0096$; inter-visit gap KS $\le 0.017$. The gate asks whether the step count leaves
+cross-visit structure alone in absolute terms, and it does. It does not test whether the movement
+is resolvable. The same $0.0096$ is about nine seed standard deviations and monotone, which is the
+small indirect effect Appendix~\ref{sec:notfix} reports.
+
+\paragraph{Grid discipline.} A $K$ grid with $K > m$ is undefined. The schedule code clamps
+$K \le m$ and a unit test asserts it for every $(m, K)$ pair. A visit of length $m$ in the ``$K$''
+cohort is decoded at $\min(K, m)$ steps, so no visit-length band ever reports a point at $K$ greater than
+its own $m$. The grid is $\{1,\dots,8, 16, 32, m\}$ truncated at $m$, denser at small $K$ where the
+curvature is.
+
+\paragraph{Budget definition.} $K_{95}$ depends on three choices: the $95\%$ threshold, the
+response the threshold is applied to, and which bands enter the fit. The response is the
+co-occurrence score of Equation~\ref{eq:phi} or a \emph{gain-over-null estimator}
+$\varphi_{\text{gain}} = \varphi(S) - \varphi(\tilde S)$, averaged over three permutations, where
+$\tilde S$ is the same cohort with each code column permuted independently across its own
+visits, which preserves every per-code rate and removes all within-visit dependence. We vary all
+three and refit
+end to end, re-reading the budget off the seed-mean curve and re-running the same bootstrap, so
+the reader can see which choices the exponent is sensitive to and which choices the prediction
+is sensitive to (Table~\ref{tab:threshold}).
+
+\begin{table*}[t]
+\caption{\textbf{Fitted exponent by recovery threshold and estimator.} Both estimators, refitted
+end to end at each threshold on the direct reading. Intervals resample visit-length bands. The
+clustered interval that resamples corpora, $[0.28, 0.48]$, is the one Section~\ref{sec:law}
+quotes.}
+\label{tab:threshold}
+\centering
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lrrrrr}
+\toprule
+Threshold & \multicolumn{2}{c}{Co-occurrence estimator} & \multicolumn{2}{c}{Gain-over-null estimator} & \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}
+ & Prefactor & Exponent (95\% CI) & Prefactor & Exponent (95\% CI) & RMSE($\log$) \\
+\midrule
+$90\%$ & 1.55 & 0.27\ \ [0.20, 0.36] & 1.53 & 0.28\ \ [0.20, 0.39] & 0.20 \\
+$\mathbf{95\%}$ \emph{(printed)} & \textbf{1.51} & \textbf{0.40}\ \ [0.33, 0.48] & 1.56 & 0.41\ \ [0.33, 0.52] & 0.22 \\
+$99\%$ & 1.85 & 0.59\ \ [0.39, 0.85] & 1.56 & 0.70\ \ [0.48, 0.97] & 0.37 \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+The two estimators agree in the exponent at every threshold, most closely at the two lower ones,
+so the estimator choice does not affect the result. The threshold does affect it. The exponent
+rises steadily as the threshold tightens, which is what a saturating curve must do. A stricter
+threshold is read further out on the flat part, where the curves separate more and the interval
+widens. Every one of the six settings excludes $0$ and $1$, so sublinear growth holds at every
+threshold. The exponent at the $95\%$ threshold is specific to it. Read together with the
+likelihood exponent below and the non-clinical control, the exponent orders the readings by how
+far along the tail each is taken (Figure~\ref{fig:ladder}).
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{images/fig2_law.pdf}
+\caption{\textbf{The step budget against codes per visit, log-log.} The fit uses the $28$
+visit-length bands only (blue circles). Banding by visit length varies the number of codes while
+holding corpus, code type and vocabulary fixed, though not the case mix, since longer visits are
+sicker patients. Every other marker is held out of the fit. The patient-level union (green) sits
+above the line, as expected for a regime with no history left to condition on. MovieLens (star)
+is the domain limit of Appendix~\ref{sec:domain}, and the dashed line is one code per step.}
+\label{fig:law}
+\end{figure}
+
+\paragraph{Visit-length band set.} The $28$ bands are not equally well determined. The four bands
+whose visits hold at most two codes realise only two or three distinct step counts, score nearly
+empty co-occurrence matrices, and read a budget of about two steps, which is one code per step
+for them; they stay in the pre-specified band set. We therefore refit under two band
+restrictions, at the printed threshold and estimator throughout (Table~\ref{tab:bandsets}). Two
+more row blocks vary the form and the corpus set, and the last block is the pre-specified
+saturating-fit route. The power form is unconstrained and exceeds $m$ below $m = 1.99$. A form
+with $K_{95}(1) = 1$ fitted to the same $28$ bands gives a steeper exponent with the prefactor
+fixed at one and a somewhat steeper one with a free scale, both excluding $0$ and $1$
+(Table~\ref{tab:bandsets}). Synthea is a rule-based simulator, so we also refit on the three
+hospital corpora alone, which gives a slightly steeper exponent, a similar interval and a
+slightly larger budget at MIMIC-III scale. The common-slope test on the three is
+$F(4,17) = 2.84$, $p = 0.057$. The rule fitted on them alone still beats its own best constant
+held out corpus by corpus (Table~\ref{tab:rules}). Synthea stays in the pre-specified set as its
+shortest-visit corpus, and the headline does not depend on it.
+
+\begin{table*}[t]
+\caption{\textbf{Pooled fit by visit-length band set and functional form.} Intervals resample bands except
+where a row says clustered. The last column is the unrounded fit evaluated at $m = 11.82$ (the
+printed two-decimal coefficients give $4.06$ as well). Section~\ref{sec:law} quotes the
+clustered interval of the second row, and the jackknife row forms its interval from the four
+leave-one-corpus-out refits on three degrees of freedom. The last two rows are the pre-specified
+saturating-fit route, kept as the check the text describes.}
+\label{tab:bandsets}
+\centering
+\small
+\begin{tabular}{lrrlrr}
+\toprule
+Band set, or form & $n$ & $a$ & $b$ (95\% CI) & RMSE($\log$) & $K_{95}(11.82)$ \\
+\midrule
+\textbf{All bands} \emph{(printed)} & 28 & \textbf{1.51} & \textbf{0.40}\ [0.33, 0.48] & 0.220 & \textbf{4.06} \\
+\quad Clustered by corpus & 28 & 1.51 & 0.40\ [0.28, 0.48] & 0.220 & 4.06 \\
+\quad Jackknife over corpora & 28 & 1.51 & 0.40\ [0.22, 0.58] & 0.220 & 4.06 \\
+Drop each corpus's smallest band & 24 & 1.29 & 0.47\ [0.33, 0.58] & 0.226 & 4.06 \\
+Drop every band with $m < 4$ & 20 & 1.30 & 0.46\ [0.21, 0.67] & 0.244 & 4.07 \\
+Clinical corpora only (no Synthea) & 23 & 1.45 & 0.43\ [0.35, 0.51] & 0.219 & 4.16 \\
+\quad Clustered by corpus & 23 & 1.45 & 0.43\ [0.35, 0.48] & 0.219 & 4.16 \\
+Constrained $K_{95}(1) = 1$: $m^{b}$ & 28 & 1 & 0.57\ [0.54, 0.61] & 0.279 & 4.11 \\
+Constrained $K_{95}(1) = 1$: $1 + a(m-1)^{b}$ & 28 & 0.99 & 0.47\ [0.35, 0.62] & 0.229 & 4.05 \\
+\midrule
+Pre-specified saturating-fit route & 28 & 1.38 & 0.43\ [0.29, 0.57] & 0.300 & 3.97 \\
+\quad Clustered by corpus & 28 & 1.38 & 0.43\ [0.22, 0.61] & 0.300 & 3.97 \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\paragraph{Per-corpus fits.} Table~\ref{tab:bandsets} varies which visit-length bands enter a pooled fit.
+Before that, we ask whether pooling is justified at all. Fitting each corpus separately on the
+same bands (Table~\ref{tab:percorpus}) shows that it is not.
+
+\begin{table*}[t]
+\caption{\textbf{Per-corpus exponents on the visit-length bands of the pooled rule.} Per-corpus intervals are
+least-squares $t$-intervals over that corpus's bands. The pooled row prints the interval that
+resamples corpora, which is the one Section~\ref{sec:law} quotes.}
+\label{tab:percorpus}
+\centering
+\small
+\begin{tabular}{lrrlr}
+\toprule
+Corpus & $n$ & $a$ & $b$ (95\% CI) & RMSE($\log$) \\
+\midrule
+Synthea-COVID & 5 & 1.98 & 0.18\ \ [$-0.09$, 0.45] & 0.117 \\
+MIMIC-IV      & 8 & 1.56 & 0.35\ \ [0.27, 0.43] & 0.069 \\
+eICU          & 7 & 1.26 & 0.45\ \ [0.19, 0.70] & 0.191 \\
+MIMIC-III     & 8 & 1.59 & 0.47\ \ [0.23, 0.70] & 0.213 \\
+\midrule
+\emph{Pooled} & 28 & 1.51 & 0.40\ \ [0.28, 0.48] & 0.220 \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+Common slope is rejected at the five percent level, with $F(6,20) = 2.87$, $p = 0.035$, and with
+pooled residual sum of squares $1.35$ on two parameters against $0.73$ on eight. For a user of
+the pooled rule, the cost of this heterogeneity is bounded. At each corpus's own mean visit
+length, the pooled rule and that corpus's own fit disagree by $0.81$--$1.13\times$, and the worst
+disagreement at any of the $28$ bands is $1.32\times$. The claim rests on the joint test, and no
+single pair of corpora is separated. The two best-determined fits, MIMIC-IV and Synthea, differ
+visibly in the exponent while their intervals still overlap (Table~\ref{tab:percorpus}), which is
+expected with five to eight points per corpus. The training-seed control of
+Appendix~\ref{app:width} bounds how much of the spread training each corpus once could produce.
+Re-training MIMIC-III moves its exponent by a standard deviation of $0.12$, against a
+between-corpus spread of $0.29$.
+
+\paragraph{Jackknife over corpora.} The clustered interval resamples four corpora, and four
+clusters admit only thirty-five distinct resamples. We therefore also refit the rule with each
+corpus left out in turn and form a jackknife interval over the four refits
+(Table~\ref{tab:bandsets}). We find that every leave-one-out exponent lies inside the clustered
+interval and that the jackknife interval, which is wider, still excludes zero and one.
+
+\paragraph{Visit-length band size.} Visit lengths are right-skewed, so bands at large $m$ hold fewer visits.
+Across the $28$ bands, band size and visit length correlate at Pearson $-0.385$ on logs (Spearman
+$-0.372$), over the range of scored visits in Table~\ref{tab:bands}. Since
+Section~\ref{sec:measurement} reports that the co-occurrence score has not converged in cohort
+size, band size is a confound on the points the exponent is fitted on. Adjusting for it directly,
+by adding $\log$ band size to the same regression, moves the exponent from $0.400$ to $0.390$,
+interval $[0.28, 0.50]$, still excluding both $0$ and $1$. Band size itself carries a coefficient
+of $-0.019$ with an interval $[-0.10, 0.06]$ that contains zero, so band size correlates with
+visit length and does not change the exponent. We test it by adjustment because re-scoring
+size-matched subsamples would need fresh cohorts and would compare $\varphi$ across cohort sizes,
+which this paper avoids everywhere else.
+
+Across the rows of Table~\ref{tab:bandsets}, the exponent moves by under half its own value and
+the predicted budget moves by a tenth of a step. We keep the fit on all $28$ visit-length bands
+as the headline because that band set is the one we pre-specified. The interval printed in
+Section~\ref{sec:law} is the clustered one, because $16$ of the $28$ bands come from a single
+institution. Against the $28$ bands, the printed rule misses by $0.52$ steps at the median and
+$3.05$ at worst, and held out corpus by corpus its error sits below the best constant's
+(Table~\ref{tab:rules}).
+
+\paragraph{Likelihood exponent.} On the $25$ visit-length bands that carry both instruments, the exponent
+read off held-out likelihood is $0.64$ (clustered $[0.60, 0.71]$) against $0.38$ (clustered
+$[0.22, 0.45]$) read off co-occurrence on the same bands. The corpus-level budgets differ by a
+factor of $1.6$ to $2.0$ (Table~\ref{tab:corpora}), so when likelihood is the target we recommend
+doubling the co-occurrence budget.
+
+\section{One-Shot Decode Rules}
+\label{app:decode}
+
+$R(K)$ is a ratio, so a one-step anchor decoded to empty visits would inflate every budget. The naive way
+to decode a one-shot multi-hot head, thresholding each code's probability at $0.5$, fails on EHR
+vocabularies. At $|V| = 6{,}519$ and $m = 11.82$, the mean per-code rate is $0.0018$, which is
+$277\times$ below the threshold, so the MAP decode of a factorised head is the empty set. Of the
+generated visits, $72$--$100\%$ come out empty. Repairing the same checkpoint by rank decoding in
+place of thresholding moves train-on-synthetic, test-on-real accuracy $0.636 \to 0.783$,
+prevalence Pearson $0.591 \to 0.989$ and the nearest-neighbour adversarial accuracy risk
+$0.304 \to 0.002$, with no retraining. This is why $Q(1)$ is a properly decoded anchor, and it is
+why our $K{=}1$ numbers are better than a naive one-shot baseline would suggest. It also explains
+why set-size-sensitive privacy metrics must never be compared across settings with differing
+emission densities.
+
+\paragraph{Latent one-shot generator.} Our one-step head has codes independent given the history
+and the count, so a one-shot generator with a per-visit latent is a natural comparison. We have
+one, a variational autoencoder with a latent diffusion sampler and a one-shot multi-hot head, the
+backbone of an earlier version of this work. We rank-decode it at matched count and score it at
+the same cohort size against the same reference. Three sampler variants reach $0.639$--$0.660$ on
+co-occurrence at a per-code rate correlation of $0.99$, and two ablations of it reach $0.534$ and
+$0.417$. A per-visit latent therefore recovers about a tenth of the axis above our one-step head
+($0.546$) and leaves the rest to steps. It is a single placed point from a different model and
+training budget, and it enters no fit.
+
+\paragraph{medGAN per visit.} The repair above re-decodes a published checkpoint. The stronger
+test is to retrain a published one-shot generator on per-visit sets and score it with this paper's
+count-matched rank decode. We did this for medGAN \citep{choi2017medgan} in its reference
+implementation at its reference settings, three training seeds on the MIMIC-III training split
+($46{,}899$ visits, $6{,}519$ codes). We find that it fails. Rank-decoded at the real count, its per-code rate
+correlation is $0.43 \pm 0.14$ and its co-occurrence $0.07 \pm 0.03$. Its own decode, threshold
+or Bernoulli at the decoder's probabilities, emits over a thousand codes per visit, so the failure
+lies in the marginals themselves. A GAN built for patient-level bags over a few hundred aggregated
+codes does not transfer, as trained, to sparse per-visit sets over a full vocabulary. We report
+the attempt so that the latent point above is not mistaken for a published number, and we place
+no published one-shot generator on the axis.
+
+\paragraph{Null scores.} Of the three rate-preserving, combination-destroying nulls built from
+real MIMIC-III visits (Section~\ref{sec:premise}), the strongest scores a per-code rate
+correlation of $0.998$ at a co-occurrence score of $0.137$, and a second scores $0.9975$ while
+recovering none of the joint structure ($-0.002$). Scored identically and at matched cohort size,
+the strongest published generator we could re-score reaches $0.991$ on that same rate
+correlation, below both nulls, at a co-occurrence score of $0.912$. It is the only one of the
+seven generators we set out to re-score that could be scored as published. Five were published
+for patient-level records and their shipped $0.5$ threshold decodes per-visit sets to the empty
+set, and the sixth emits $84\%$ empty visits.
+
+\paragraph{Published decode rules.} We surveyed the decode rule of every synthetic-EHR generator
+whose paper or code determines one. Of $16$ such systems, seven apply a hard $0.5$ threshold to a
+per-code sigmoid (medGAN, corGAN, medBGAN/medWGAN, EMR-WGAN, EHRDiff, ScoEHR, and all five
+generators in the \citet{yan2022multifaceted} benchmark), five sample (HALO, MTGAN, PromptEHR,
+TabDDPM, EVA), one takes a per-column argmax, and three cannot be determined from either paper or
+code. Seven papers never state the rule at all. The per-code positive rates that decide whether
+the threshold empties the visit are $0.00019$ (EVA), $0.0018$ (SynTEG), $0.0018$ (ours) and
+$0.0022$ (MTGAN), which is $228\times$ to $2{,}636\times$ below the threshold. Every one of the
+seven was published for patient-level aggregated records, where per-code rates are one to two
+orders of magnitude higher and the threshold empties fewer visits, so the failure appears when
+they are moved to per-visit sets. This is a methods note. It matters for
+Section~\ref{sec:axis} because existing one-shot generators sit at $K{=}1$ and, transferred to
+the per-visit unit, are decoded in a way that makes them look worse than their weights are.
+
+\section{Per-Corpus Results}
+\label{app:corpora}
+
+\begin{table}[t]
+\caption{\textbf{Fidelity and vocabulary reach by step count on MIMIC-III.} Count-matched
+categorical head, three training seeds $\times$ three generation seeds; real data scores $1$ and
+holds $11.82$ codes per visit over $6{,}519$ codes. The two rate columns are the patient-level
+prevalence correlation over all codes, the metric generator papers report, and the per-visit rate
+correlation over the $200$ scored codes. Co-occurrence is Equation~\ref{eq:phi}. Codes reached
+are the distinct codes per cohort (train seed $0$, three generation seeds). Every generated code
+is a real ICD-9 code and no visit is empty.}
+\label{tab:fidelity}
+\centering
+\scriptsize
+\setlength{\tabcolsep}{2.6pt}
+\begin{tabular}{rrrrrr}
+\toprule
+ & \multicolumn{2}{c}{Per-code rates} & Co- & Codes & Codes \\
+\cmidrule(lr){2-3}
+Steps & All codes & 200 codes & occurrence & reached & /visit \\
+\midrule
+1 & 0.987 & 0.979 & 0.546 & 5{,}017 & 11.41 \\
+2 & 0.992 & 0.986 & 0.843 & 5{,}399 & 11.42 \\
+3 & 0.993 & 0.987 & 0.886 & 5{,}525 & 11.43 \\
+4 & 0.993 & 0.988 & 0.900 & 5{,}554 & 11.45 \\
+5 & 0.993 & 0.988 & 0.906 & 5{,}573 & 11.42 \\
+6 & 0.993 & 0.988 & 0.910 & 5{,}582 & 11.43 \\
+7 & 0.993 & 0.988 & 0.912 & 5{,}591 & 11.45 \\
+8 & 0.992 & 0.987 & 0.914 & 5{,}615 & 11.45 \\
+16 & 0.992 & 0.987 & 0.917 & 5{,}647 & 11.43 \\
+32 & 0.992 & 0.987 & 0.918 & 5{,}634 & 11.44 \\
+39 & 0.992 & 0.987 & 0.918 & 5{,}621 & 11.43 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[t]
+\caption{\textbf{Share of the co-occurrence gain recovered at two, four and eight steps, per
+visit-length band.} Normalised as in Table~\ref{tab:recovery}, mean over generation seeds
+within each band's own cohort; scored visits per band are in Table~\ref{tab:bands}. The
+one-to-two-code bands are omitted as nearly empty (Appendix~\ref{app:gates}).}
+\label{tab:bandrecovery}
+\centering
+\scriptsize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{llrrrr}
+\toprule
+Corpus & Band & Codes/visit & 2 steps & 4 steps & 8 steps \\
+\midrule
+Synthea & $3$--$4$ & 3.5 & 0.80 & 1.05 & 0.98 \\
+ & $5$--$6$ & 5.5 & 0.87 & 0.94 & 0.94 \\
+ & $7$--$9$ & 7.7 & 0.86 & 1.07 & 1.02 \\
+ & $10$--$13$ & 11.0 & 0.89 & 0.97 & 0.99 \\
+\addlinespace[2pt]
+eICU & $3$--$4$ & 3.4 & 0.98 & 1.00 & 1.00 \\
+ & $5$--$6$ & 5.4 & 0.95 & 0.99 & 1.00 \\
+ & $7$--$9$ & 7.8 & 0.92 & 0.99 & 1.00 \\
+ & $10$--$13$ & 11.2 & 0.86 & 0.96 & 0.99 \\
+ & $14$--$18$ & 15.6 & 0.73 & 0.93 & 0.98 \\
+ & $19$--$25$ & 21.3 & 0.60 & 0.84 & 0.95 \\
+\addlinespace[2pt]
+MIMIC-IV & $3$--$4$ & 3.5 & 0.92 & 1.01 & 0.98 \\
+ & $5$--$6$ & 5.5 & 0.88 & 0.96 & 1.00 \\
+ & $7$--$9$ & 8.0 & 0.87 & 0.97 & 1.00 \\
+ & $10$--$13$ & 11.4 & 0.86 & 0.96 & 0.99 \\
+ & $14$--$18$ & 15.7 & 0.83 & 0.95 & 0.99 \\
+ & $19$--$25$ & 21.3 & 0.79 & 0.94 & 0.98 \\
+ & $26$--$39$ & 30.2 & 0.74 & 0.92 & 0.96 \\
+\addlinespace[2pt]
+MIMIC-III & $3$--$4$ & 3.6 & 0.73 & 0.97 & 1.07 \\
+ & $5$--$6$ & 5.5 & 0.69 & 0.90 & 0.97 \\
+ & $7$--$9$ & 8.3 & 0.76 & 0.94 & 0.99 \\
+ & $10$--$13$ & 11.4 & 0.78 & 0.93 & 0.98 \\
+ & $14$--$18$ & 15.8 & 0.75 & 0.93 & 0.98 \\
+ & $19$--$25$ & 21.3 & 0.68 & 0.89 & 0.96 \\
+ & $26$--$39$ & 30.1 & 0.60 & 0.86 & 0.97 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Table~\ref{tab:corpora} gives the per-corpus endpoints and budgets behind Section~\ref{sec:axis}
+and Figure~\ref{fig:law}. Table~\ref{tab:fidelity} gives the per-step fidelity and vocabulary
+reach of MIMIC-III behind Figure~\ref{fig:headline} (bottom left), and
+Table~\ref{tab:bandrecovery} the share of the gain recovered per visit-length band behind
+Section~\ref{sec:law}. In both recovery tables a value above one is seed noise past the ceiling,
+and the one-to-two-code bands are omitted because their co-occurrence matrices are nearly empty
+(Appendix~\ref{app:gates}). Its one-step column is the Bernoulli head, the sigmoid multi-hot family
+one-shot generators use. Its budget columns are the count-matched categorical head, because that
+is the only decode rule that runs unchanged at every step count and Equation~\ref{eq:rk} needs
+one rule at both ends. On MIMIC-III, the two one-step anchors sit close together, the Bernoulli
+head slightly above (Tables~\ref{tab:fidelity} and~\ref{tab:corpora}). The two budget columns are
+read off co-occurrence and off held-out likelihood by the same direct reading of the seed-mean
+curve (Section~\ref{sec:measurement}). MovieLens is the one corpus where the ordering of the two
+budgets inverts. Its categorical
+one-step anchor is $0.394$, the anchor behind the climb Appendix~\ref{sec:domain} describes, since
+that climb is a per-step comparison and every per-step comparison in this paper is matched on
+decode family.
+
+\paragraph{The per-step separations behind Section~\ref{sec:premise}.} On MIMIC-III along the
+count-matched family, agreement climbs from $0.546$ at one step to $0.918$ at $39$, saturating at
+a step budget of $3.91$, while the per-code rate correlation stays within $0.987$--$0.993$. Two
+steps score $0.843$ against a worst-case one-step seed spread of $0.026$. The successive gaps run
+$25$, $4.4$ and $1.9$ seed standard deviations from one step to four and under one thereafter.
+Across the four corpora, per-code rates move by at most $0.006$ while co-occurrence moves by
+$0.11$--$0.33$. On one checkpoint, steps gain $0.503$ nats/code of held-out likelihood on
+MIMIC-III, and the whole span costs $3.8$--$47.1$\,s per $10{,}000$ patients.
+
+\section{Non-Clinical Control}
+\label{sec:domain}
+
+MovieLens-25M sessions, a user's rated films cut wherever consecutive ratings are more than one
+day apart, have the form of a record corpus and none of the clinical structure. We find that the
+curve has no knee. Co-occurrence climbs across the whole range of step counts and never
+saturates, and the rule under-predicts the measured budget several times over
+(Table~\ref{tab:corpora}). The rule holds on diagnosis-code data and fails on this non-clinical
+corpus (Table~\ref{tab:box}).
+
+\section{Disease-Category Grouping}
+\label{app:groups}
+\label{sec:pairs}
+
+Two quantities in the body use one fixed grouping of diagnosis codes into disease categories: the
+twenty named associations below and the per-patient category count of Section~\ref{sec:premise}.
+The grouping is the standard administrative one \citep{elixhauser1998comorbidity,
+charlson1987method} in its ICD-9-CM form, trimmed to the $20$ categories with enough MIMIC-III
+support to estimate an association from: diabetes with and without complications, renal failure,
+congestive heart failure, hypertension, chronic obstructive pulmonary disease, obesity, liver
+disease, coagulopathy, deficiency anaemia, fluid and electrolyte disorders, hypothyroidism,
+cardiac arrhythmia, valvular disease, pulmonary circulation disorders, peripheral vascular
+disease, other neurological disorders, depression, psychoses and alcohol abuse. Each category is
+a set of code prefixes, and a visit carries the category if any of its codes matches. The grouping
+was fixed before any synthetic cohort was scored, and no category or pair was added, dropped or
+reweighted afterwards.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{images/fig3_named_pairs.pdf}
+\caption{\textbf{Established disease associations shrink at one decoding step.} Twenty standard
+disease pairs, none defined by this paper. Black is real MIMIC-III, open diamonds synthetic at
+full autoregression, crosses synthetic at one step. The associations shrink two- to four-fold for
+most pairs, about threefold at the median. The group's per-code prevalence is $0.961$, which any
+rate-based audit would pass.}
+\label{fig:pairs}
+\end{figure}
+
+\paragraph{Documented associations.} The co-occurrence score is ours, so we also score twenty
+disease associations the clinical literature established long before this paper, drawn from the
+grouping above: diabetes $\leftrightarrow$ kidney failure, heart failure $\leftrightarrow$ cardiac
+arrhythmia and eighteen more. Figure~\ref{fig:pairs} shows their shrinkage at one step.
+Association strength recovers by four steps to nearly its full-autoregression level, and the
+share of the strongest known associations that survive climbs to near its ceiling by four steps
+over the same points, matched on decode family. Table~\ref{tab:clinical} carries the three series
+side by side. The shape and the knee match those of our own score.
+
+The per-patient count can be defined two ways, and Section~\ref{sec:premise} reports both. The
+\emph{per-visit maximum} scores each visit and takes a patient's largest, and the \emph{record
+union} pools a patient's visits and scores the union. Real MIMIC-III gives $3.00$ categories per
+patient under the first and $3.16$ under the second. The two matter separately here because our
+model under-generates cross-visit repetition (Appendix~\ref{sec:notfix}), which is the channel
+that separates the two definitions. An ordering that held under only one of them would be an
+artifact of that gap.
+
+\paragraph{Category-count blindness.} Any statistic linear in the per-code rates is blind to
+combinations by construction, and the standard count of disease categories per patient
+\citep{elixhauser1998comorbidity, charlson1987method} is one such statistic. A count of disease
+categories is a sum over per-category indicators, hence linear in the marginals however the
+categories are weighted, so its mean cannot carry joint-structure information. On the same MIMIC-III cohorts, matched on decode family, it
+orders the step counts by something unrelated to joint structure, falling further below the real
+count the more steps are used. The distribution of the count does depend on the joint, so the
+linearity argument does not cover it. It is uninformative all the same, which is the stronger
+result, because the distribution is what a benchmark reports. The ordering survives scoring a
+patient's whole record in place of their largest visit, with no seed inversion. This comparison
+alone is post-hoc.
+
+\paragraph{Per-step numbers.} Under the per-visit maximum, the generated mean falls below the
+real $3.00$ categories per patient by $3.1\%$, $5.0\%$ and $5.9\%$ at one, four and thirty-nine
+steps. The distribution's distance to real is smallest for the one-shot setting ($0.032$) and
+largest for the fully sequential one ($0.038$), a margin of $2.0$ seed standard deviations with
+one seed of three inverting between the two closest settings. Under the record union, the same
+ordering is $0.017 \to 0.021 \to 0.025$ at $4.7$ seed standard deviations with no inversion.
+
+\section{Code-Head Width Ablation}
+\label{app:width}
+\label{sec:steps-vs-size}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{images/fig_e21_steps_vs_size.pdf}
+\caption{\textbf{Iso-quality contours are vertical below the step budget.} Code-head width ladder
+at a fixed history encoder. Extra width cannot substitute for extra steps below the budget, since
+the largest head at one step scores below the smallest head at four.}
+\label{fig:steps-vs-size}
+\end{figure}
+
+\paragraph{Steps versus capacity.} On the width sweep of Section~\ref{sec:law} ($1.40$M /
+$3.00$M / $6.80$M code-head parameters), we find that going from one step to four at fixed width
+gains several times what a $4\times$ wider head gains at fixed four steps, and the largest head at one step
+scores below the smallest head at four (Table~\ref{tab:width}). Both ends of that comparison are
+the count-matched categorical head. The one-step column of Table~\ref{tab:width} is the Bernoulli
+head. Read off it, the exchange rate is $7.1\times$, which understates the categorical figure.
+
+Table~\ref{tab:width} gives the numbers behind that comparison and the invariance check
+of Section~\ref{sec:law}. The gap between the two instruments survives the sweep, at $1.65\times$,
+$1.77\times$ and $1.85\times$ for widths $64$, $128$ and $256$, so the near-doubling of
+Appendix~\ref{app:gates} holds at every model size we ran.
+
+\begin{table*}[t]
+\caption{\textbf{Code-head width ladder at a fixed history encoder.} The one-step column is the
+Bernoulli head. Every other column is the count-matched categorical head, pooled over two
+generation seeds. The step budget is read off co-occurrence and off held-out likelihood.}
+\label{tab:width}
+\centering
+\small
+\begin{tabular}{lrrrrr}
+\toprule
+Head width & Co-occur.\ (1 step) & Co-occur.\ (4 steps) & Co-occur.\ (all steps) & \multicolumn{2}{c}{Step budget} \\
+\cmidrule(lr){5-6}
+ & & & & Co-occur.\ & Likelihood \\
+\midrule
+64  & 0.624 & 0.863 & 0.880 & 4.43 & 7.33 \\
+128 & 0.619 & 0.888 & 0.906 & 4.07 & 7.18 \\
+256 & 0.587 & 0.902 & 0.919 & 3.85 & 7.11 \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\paragraph{One-step column.} The Bernoulli one-step score falls with width across the sweep
+(Table~\ref{tab:width}), by more than the two-seed pooling resolves. Our reading is that early
+stopping on held-out likelihood, which the sequential regime dominates, stops wider heads at a
+point where the empty-context marginal is less calibrated. We did not test this.
+
+\paragraph{Substitution rate.} Width $128$ at seven steps ($0.9015$) matches width $256$ at four
+($0.9018$), and width $64$ at eight matches width $128$ at three ($0.8756$ both). Below the
+budget, no amount of extra width substitutes for a step, and above it steps and parameters exchange
+at a measurable rate (Figure~\ref{fig:steps-vs-size}).
+
+\paragraph{Training-seed detail.} The three MIMIC-III training runs early-stop at $7$k, $12$k and
+$7$k steps. The visit-length band carrying the headline, $m = 11.45$, reads $4.61$, $4.72$ and $4.48$ across
+the three runs. The longest band varies most ($7.68$, $8.89$, $15.80$), the same thinness that
+makes the $m > 26$ end of Figure~\ref{fig:law} the least determined. Refitting MIMIC-III's own
+exponent per training seed gives $0.47$, $0.46$ and $0.67$, a standard deviation of $0.12$
+against the $0.29$ spread between per-corpus exponents. Across the bands, the median
+training-seed standard deviation of the budget is $0.25$ steps.
+
+\section{Alternative Explanations}
+\label{app:rivals}
+
+\paragraph{History length.} We find that widening the history window from none to unlimited
+moves one-step quality by $0.033$ (MIMIC-III) and $0.032$ (MIMIC-IV), and the step budget by $0.32$ and $0.13$,
+against a co-occurrence range across the axis of $0.33$ and $0.19$. In likelihood terms, unlimited
+history gains $0.027$ nats/code where decoding steps gain $0.503$, an order of magnitude apart.
+MIMIC-III alone cannot settle this, since $18.8\%$ of its patients are multi-visit. MIMIC-IV, at
+$41.4\%$, was required, and the two agree.
+
+\paragraph{Reveal order.} Comparing random, confidence-ordered and frequency-ordered reveal at
+every step count, order moves quality by $3$--$15\%$ of what the step count does, on all four
+corpora. Order does improve efficiency, since a confidence-ordered reveal reaches random's
+full-autoregression quality at $5$--$16$ steps, a $3.6$--$6.5\times$ exchange rate. That ordering
+is teacher-forced, since it is scored on the true code set, so it upper-bounds a realisable
+sampler. We do not claim it as a decode rule. Quoting this bound against our rule favours the
+rival, since a realisable sampler can only do worse than $5$--$16$ steps. The realisable version,
+which uses decode-time information only, is the confidence-adaptive schedule described
+below.
+
+\paragraph{Out-of-sample points.} Observed over predicted: code-type ladder $1.06$; cross-corpus
+$0.91$--$1.35$; vocabulary ladder $0.78$--$1.01$ across a $200\times$ span in vocabulary size;
+patient-level union $1.20$, above the line as predicted for a regime with no history to condition
+on. The vocabulary ladder does not isolate vocabulary size, because truncating the vocabulary
+drags visit length down with it ($11.82 \to 3.68$). With four rungs, this shows consistency with
+the one-statistic rule and leaves a vocabulary effect untested. Rescaling the curves onto one
+master curve gives $\pm 0.092$ unscaled, $\pm 0.090$ scaled by the budget and $\pm 0.953$ scaled
+by visit length (Appendix~\ref{app:collapse}).
+
+\paragraph{Corpus dependence statistic.} The two-statistic rule of Table~\ref{tab:rules} adds a
+Chow-Liu edge-weight sum \citep{chowliu1968} over the fixed $200$-code vocabulary to the
+visit-length statistic, and it does not reduce the aggregate held-out error. The dependence statistic is
+largest on the corpora with the shortest visits, where dependence concentrates in a few strong
+pairs a tree can carry. It therefore orders the four corpora in the reverse of their budgets
+(Spearman $-1$) and acts as a proxy for the reciprocal of visit length. Its median step ratio is
+the closest to one (Table~\ref{tab:rules}).
+
+\paragraph{Adaptive comparison.} The adaptive sampler changes only the block-size rule. The draw
+is the same Gumbel-top-$b$ without replacement as the fixed schedule's. Read at the steps the rule
+predicts ($4.06$ on MIMIC-III, from the unrounded fit and from the printed coefficients alike,
+and $2.64$ on eICU), the fixed and adaptive schedules differ by $0.007$ and $0.003$, which is
+$1.7\%$ and $0.9\%$ of the range the axis spans. The sign is not the same twice, with fixed ahead
+on MIMIC-III and adaptive on eICU. Across every matched point from the knee upward, the mean gap
+is $-0.003$ on MIMIC-III and under $0.001$ on eICU, residuals that do not agree on a direction.
+Below the knee, at $1.2$ realised steps, adaptation recovers $+0.035$ on MIMIC-III and $+0.173$
+on eICU over a fixed schedule at the same step count, orders of magnitude outside
+generation-seed noise. Tuned on the corpus it is run on, adaptation lands within a tenth of the
+measured budget on the three hospital corpora and under-spends Synthea, whose budget sits above
+the largest threshold we swept. The threshold that matches a corpus's budget is $0.020$ on MIMIC-III, $0.025$ on
+MIMIC-IV, $0.060$ on eICU and $0.300$ on Synthea, a fifteenfold range, so at $\tau = 0.025$ one
+corpus uses $5.19$ steps and another $1.00$.
+
+\paragraph{Infilling.} Completing a held-out visit from a random subset of its codes, recall
+exceeds a frequency-prior floor by $1.31\times$ / $1.47\times$ / $1.82\times$ at $25$/$50$/$75\%$
+revealed at one step, but at full autoregression the same lifts are $1.19$, $1.36$ and $1.76$,
+which is lower. The gain comes from conditioning on an arbitrary revealed subset, which
+fixed-order autoregression cannot do. Infilling therefore motivates any-order training and does
+not reward extra steps.
+
+\section{Curve Collapse}
+\label{app:collapse}
+
+Figure~\ref{fig:collapse} rescales the per-setting curves by the three candidate scales behind
+the collapse numbers of Appendix~\ref{app:rivals}.
+
+The unscaled collapse and the collapse on step count divided by each corpus's budget are equally
+tight, and dividing by visit length widens the band several times over. The clinical budgets
+differ by less than a factor of two, so dividing by them moves the curves little. The budget is
+therefore first-order the same across corpora and second-order a function of visit length, which
+is the ordering Section~\ref{sec:law} reports.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.92\textwidth]{images/fig_collapse.pdf}
+\caption{\textbf{Curves rescaled by three candidate per-setting scales.} Unscaled $K$ collapses
+to $\pm 0.092$, $K$ over each corpus's budget to $\pm 0.090$, and $K/m$ to only $\pm 0.953$, so
+the step budget is not a fixed fraction of the visit length, which corroborates the sublinear
+exponent independently of the fit.}
+\label{fig:collapse}
+\end{figure*}
+
+\section{Published HALO Checkpoint}
+\label{sec:halo}
+
+The strongest test of whether the result is specific to one architecture is to run the sweep on
+a model we did not train. We use the published HALO checkpoint \citep{theodorou2023synthesize},
+with its own weights and its own sampler, and change only how many vocabulary positions it
+commits per call. Sweeping its block size over $1, 2, 4, 8, 32, 128$ and $1024$, we find that
+co-occurrence collapses $0.799 \to 0.036$ while the per-code rate correlation moves $0.989 \to 0.919$, a drop
+ten times the three-seed spread elsewhere and a tenth of the collapse beside it. The collapse
+reproduces on weights we did not train.
+
+A practical corollary follows at lower confidence. HALO's published sampler uses $425$ head calls
+per visit, and $103$ gives a measured $3.7\times$ speedup ($2039$\,s to $548$\,s). At that
+setting, on one generation seed and this cohort size, we resolve no quality difference, and we do
+not claim there is none. Each block size is one generation seed, and an intermediate block size
+scores above both ($0.806$ at block $2$), so the three sit inside run-to-run noise.
+
+Several caveats apply, and none of them explains a collapse to $0.036$. HALO's decoding unit is a
+vocabulary position and ours is a code. HALO draws a Bernoulli over all positions and commits one
+per head call, so its step count scales with vocabulary size, which is why a visit of about $12$
+codes takes $425$ calls. It belongs at the fully sequential end, although it does not decode one
+code per step. The sweep runs at about $5{,}100$ visits, where the same weights score $0.912$ at
+$45{,}027$, so its levels are size-depressed and comparable only within the table. HALO also has
+no step-independent count head, so its codes per visit drift $10.78 \to 9.79$ across the sweep.
+
+\paragraph{External sweep.} Block size, head calls per visit, co-occurrence, per-code rates and
+wall-clock, at one generation seed each: $1$ (the published sampler), $425.4$, $0.799$, $0.989$,
+$2039$\,s; $2$, $206.3$, $0.806$, $0.990$, $1120$\,s; $4$, $103.2$, $0.801$, $0.989$, $548$\,s;
+$8$, $50.9$, $0.767$, $0.986$, $303$\,s; $32$, $13.4$, $0.711$, $0.969$, $72$\,s; $128$, $4.5$,
+$0.561$, $0.962$, $30$\,s; $1024$ and above, $2.0$, $0.036$, $0.919$, $14$\,s.
+
+\section{Cross-Visit Structure and Utility}
+\label{sec:notfix}
+
+The step count affects only how a single visit's codes are drawn, so it cannot change structure
+across visits directly. It changes it a little indirectly, since better within-visit sets feed a
+better history encoder. We find that cross-visit structure rises about a fifth over the whole
+axis and then stops, closing under a tenth of its distance to real. Repetition at a patient's next visit goes
+$0.046 \to 0.055 \to 0.056$ from one step to four to thirty-nine against $0.189$ real, and whether
+a chronic condition still appears there goes $0.101 \to 0.119 \to 0.123$ against $0.368$. Both
+rises are monotone and about nine standard deviations of the three generation seeds. Codes per
+visit stays at $11.41$--$11.45$ across the grid, so neither is an emission-density artifact. The
+effect is resolvable and small. Repetition stays $4.1\times$ under-generated at one step and
+$3.4\times$ at full sequence, and inter-visit timing does not move (age-gap KS $0.32$
+throughout). No step budget closes a $3.4\times$ gap, so the claim stops at the visit boundary.
+Infilling is flat for a different reason (Appendix~\ref{app:rivals}). The rule gains within-visit
+structure and little else, and Section~\ref{sec:law} says nothing about longitudinal realism.
+
+\paragraph{Utility task.} A train-on-synthetic, test-on-real mortality classifier, the standard
+utility protocol of the generator benchmarks (the small recurrent classifier those benchmarks
+use, three classifier seeds, tested on the $1{,}000$ held-out patients), reaches accuracy $0.768$
+and AUROC $0.814$ trained on the one-step cohort, $0.778$ and $0.828$ on the four-step cohort and
+$0.785$ and $0.829$ on the fully sequential one, against $0.824$ and $0.883$ trained on real data
+and a majority-class rate of $0.633$. Generation-seed spreads are $0.002$--$0.009$. Steps close
+about a fifth of the gap to real on this task, which is resolvable but small. It is one task on
+one corpus, and we make no broader utility claim.
+
+\section{Budgets by Code Frequency}
+\label{app:tail}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{images/fig5_tail.pdf}
+\caption{\textbf{The mean sets a smaller budget than the tail needs.} The step budget of the
+whole-visit decode, scored per vocabulary frequency band, with each band's occurrence count
+annotated. The most-common band saturates at about four steps and every rarer band needs more.
+Budgets here are read off the gain-over-null estimator (Appendix~\ref{app:gates}). We read only the separation
+between the most common band and the rest.}
+\label{fig:tail}
+\end{figure}
+
+Partitioning the vocabulary by occurrence frequency and reading the step budget per frequency band gives
+Figure~\ref{fig:tail}. Every cell in the table below is read off the gain-over-null estimator
+of Appendix~\ref{app:gates}, which differs from the co-occurrence estimator the rule of Section~\ref{sec:law} is fitted on.
+The reason is given after the table.
+
+\begin{center}
+\scriptsize
+\setlength{\tabcolsep}{2pt}
+\begin{tabular}{lrrr}
+\toprule
+Frequency band & MIMIC-III & MIMIC-IV & Occurr.\ (III/IV) \\
+\midrule
+0 (most common) & \textbf{4.56} & \textbf{4.07} & 367k / 2{,}319k \\
+1 & 11.98 & 5.11 & 70k / 288k \\
+2 & 22.26 & 9.60 & 36k / 119k \\
+3 & 7.51 & 8.38 & 22k / 63k \\
+4 (rarest) & 6.71 & 5.51 & 14k / 36k \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+We find that the most-common frequency band saturates near four steps and that every rarer band needs
+more, by up to several times (Figure~\ref{fig:tail}). A budget chosen from the corpus mean therefore under-serves the
+tail, which is the regime synthetic EHR is most often used for. The step budget should be set
+from the tail one cares about.
+
+We state this in a weak form. The relation is not monotone in rarity (both corpora peak at
+frequency band $2$). Rarer frequency bands contain very few in-band codes per visit (MIMIC-III's
+rarest band averages $0.31$), so the $y$ axis is the whole-visit decode scored on that band and is
+not a per-band step budget. The readings past the commonest band are also noisy. On MIMIC-III's
+band $2$ the first crossing sits where the curve wobbles around the target, so the reading moves
+by a factor of two between the direct reading and the pre-specified saturating fit
+(Appendix~\ref{app:gates}), and we treat that as a noise warning. These points are excluded from the fit of Section~\ref{sec:law},
+since they trend opposite to the visit-length ladder in $m$. A vocabulary restriction is not a
+visit restriction.
+
+\section{Privacy Evaluation}
+\label{app:privacy}
+
+Identifiability in EHRs runs through combinations, since an unusual set of otherwise-common codes
+is a quasi-identifier. A generator that reproduces within-visit joint structure is by
+construction reproducing rare combinations, so more steps could trade privacy for fidelity. We
+test whether they do with the standard instruments of the synthetic-EHR literature: the copy
+rate, nearest-neighbour adversarial accuracy and membership inference. We find that the copy rate
+roughly doubles across the axis but stays below the held-out real-data null at every step count. The
+null's interval overlaps all three synthetic rates, so we report a direction only.
+
+\begin{center}
+\footnotesize
+\begin{tabular}{lrrr}
+\toprule
+Steps & Adversarial gap & Copy rate & Held-out null \\
+\midrule
+1 & 0.0020 & 0.0024 & 0.0069 \\
+4 & 0.0017 & 0.0043 & 0.0069 \\
+39 & 0.0017 & 0.0047 & 0.0069 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Every row is the categorical decode family at three generation seeds. This matters at one step,
+where a Bernoulli cohort also exists, since pooling the two families would report $0.0023$
+instead of $0.0024$ and would mix two settings this paper reports separately everywhere else. The
+rise is not a seed artifact, since the largest single one-step row is $0.00257$ and the smallest
+single four-step row is $0.00412$.
+
+The copy rate is the fraction of synthetic visits whose exact code set appears exactly once in
+training. Set size, the usual confound in such comparisons, is fixed by construction, since our
+step-independent count head gives all step counts one code-count distribution (max KS $0.0082$).
+Set size therefore cannot drive the trend.
+
+\paragraph{Privacy sensitivity.} At every step count, the two nearest-neighbour
+adversarial-accuracy scores sit at $1.000$ and $\approx 0.998$, with their gap at
+$\approx 0.002$ and a range of $3.5\times10^{-4}$ across the whole axis. Membership-inference
+accuracy sits at $0.498$--$0.502$, which is chance. These metrics have no dynamic range on this
+data, so their flatness shows that the suite is at its floor and does not establish privacy
+safety. The copy-rate comparison carries what claim there is. Its null is estimated on $1{,}306$
+held-out visits, giving a $95\%$ binomial interval of roughly $[0.003, 0.013]$ that overlaps the
+synthetic rates. Across the range of $K$ we measured, gaining joint structure did not measurably
+cost privacy on any instrument we applied, and the instruments were not sensitive.
+
+\end{document}
