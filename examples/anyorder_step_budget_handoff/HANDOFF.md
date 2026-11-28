@@ -10,8 +10,8 @@ The library code is this branch, [`anyorder-step-budget`](https://github.com/chu
 `sunlabuiuc/PyHealth` master so it can be merged by pull request. No pull request is open
 yet. The older paper-era scripts (`paper1/code`, `paper1/scripts`, `paper1/tools`), are in the
 private repository `chufangao/synthetic_ehr` at commit `7e04294`. They default to the
-abandoned direct reading; run them with `--protocol fitted` for the submitted numbers (see
-Next steps, part d).
+direct reading the resubmission uses; `--protocol fitted` gives the submitted numbers (see
+Next steps).
 
 | | |
 |---|---|
@@ -39,8 +39,8 @@ should be built on this branch, with paper-only scripts kept on a separate
 
 Summary of the submitted paper, `examples/anyorder_step_budget_handoff/paper/main.pdf`, built
 from the LaTeX source beside it. The source and figures are the versions submitted to ML4H
-2026; the build matches the submitted PDF on every page. The submitted version is the one to build on: a later draft that read budgets directly off the
-measured curve was abandoned. Reviews are in
+2026; the build matches the submitted PDF on every page. The CHIL 2027 resubmission builds on a later draft that reads budgets directly off the
+measured curve (see Next steps). Reviews are in
 `paper1/ml4h_reviews.md` of `chufangao/synthetic_ehr`.
 
 **Question.** A generator emits a visit's codes over some number of decoding steps. Codes
@@ -131,71 +131,75 @@ The author response is in `paper1/response_ml4h_reviews.md` of
 
 ## Next steps
 
-The ML4H 2026 decision is not recorded. This list assumes a resubmission to CHIL 2027 (about
-February 2027) or MLHC 2027 (about May 2027). "Fitted" is the submission's saturating-curve
-reading of budgets; "direct" is the abandoned reading off the measured curve. Result files
-named below are in `results/eval/paper1_iclr/` on the lab server, not in git.
+"Fitted" is the submission's reading of budgets off a saturating curve fitted to each band;
+"direct" reads the budget where the seed-mean curve first crosses the target, interpolating in
+log step count. Result files named below are in `results/eval/paper1_iclr/` on the lab
+server, not in git.
+
+**Decided (2026-11-28)**
+
+- Resubmit to CHIL 2027 (deadline about February 2027).
+- The direct reading is the primary protocol. The fitted route was pre-specified, so the paper
+  says once, in the appendix, that the primary reading changed after the results were seen,
+  and reports the fitted route as the check. Why, from the September notes (same 28 bands):
+
+  | | Fitted (submitted) | Direct |
+  |---|---|---|
+  | Rule | 1.38 m^0.43 | 1.51 m^0.40 |
+  | Exponent interval, resampling corpora | [0.22, 0.61] | [0.28, 0.48] |
+  | Fit error (log) | 0.300 | 0.220 |
+  | Held-out error, one corpus left out (log) | 0.364 | 0.259 |
+  | Budget can exceed the grid | yes, 4 bands | no |
+  | MIMIC-III budget | 3.74 | 3.91 |
+
+  Costs to state: readings off three seeds are noisier (training-seed SD of the MIMIC-III
+  exponent 0.12 against 0.09), readings at 99% and on rare-code bands swing, and part of the
+  fit gain comes from capping budgets at the grid.
 
 **(a) Decisions for Andy**
 
-- [ ] How to answer 645r's objection to fitted budgets above the visit length (K95 > m) in
-  the main regression. The response promised to make the direct reading the primary
-  protocol. That reading is abandoned, so the promise no longer holds. Options:
-  - Keep the 28-band fit as the headline and move Table 9's spendable-band row into the main
-    text: 24 bands, 0.99 m^0.55, clustered interval [0.31, 0.72], 3.87 steps at m = 11.82.
-    Exists under fitted. 645r already said pre-specification is not a reason to keep the
-    four bands with K95 > m in the headline.
-  - Make that 24-band fit the headline. The printed rule changes from 1.38 m^0.43, and
-    eICU's spendable-band interval reaches 1.21 (Table 4), so the paper loses "sublinear in
-    every corpus".
-  - Clamp each band's fitted budget at what the band can realise (largest realised step
-    count, or largest visit length) and refit all 28 bands. Needs fitted re-read:
-    `c17_feasible_refit.csv` holds direct readings only. Fitted band budgets and realised
-    maxima are in `old_fitted/c8_band_refit_bands.csv`.
-- [ ] Venue: CHIL 2027 or MLHC 2027.
-- [ ] Which commitments in (b) to carry over. They were promised for the ML4H final version.
 - [ ] Which experiments in (c) to run, if any. None is decided.
 
-**(b) Changes the response committed to**
+**(b) Paper changes**
 
+- [ ] Start from the September draft, `paper1/latex/` at `7e04294` in `chufangao/synthetic_ehr`
+  (direct reading throughout, figures regenerated, ladder figure added). Keep this folder's
+  submitted source as the record of what reviewers read.
+- [ ] 645r, budgets above what a band can realise: with the direct reading no budget exceeds
+  the grid. Report the clamped and spendable-band refits (`c17_feasible_refit.csv`: clamped at
+  realised steps 1.22 m^0.48, spendable bands only 1.19 m^0.49). Name the one band still above
+  its realised step count (MIMIC-III 5 to 6 codes, 6.05 against 5.55) and the 2-code bands,
+  which read about 2, one code per step for them.
 - [ ] Budgets against the held-out real split, per corpus and per band, and the rule refitted
-  on held-out band budgets (645r, 3oUN, 4y3Q). Needs fitted re-read:
-  `c18_holdout_corpus.csv`, `c18_holdout_bands.csv`, `c18_holdout_refit.csv` are direct.
-  The real-against-held-out ceilings exist (no budget is read): `c18_holdout_ceiling.csv`.
-- [ ] Spendable-band and clamped refits in Table 9 and Section 5.2 (645r). Follows (a).
-  Spendable row exists under fitted (Table 9). Clamped rows need fitted re-read
-  (`c17_feasible_refit.csv`).
-- [ ] Replace "conditionally independent" for the one-step draw (645r) at `main.tex` lines
-  362, 784 and 1297 with the response's wording: codes in a block "are drawn without
-  replacement from a single un-updated distribution, so no code's draw conditions on the
-  identity of other codes in the block." Text only.
-- [ ] Rule in visit length and number of scored codes, K95 = 1.45 m^0.46 (V/200)^0.27, with
-  the per-corpus table and the length-by-coverage interaction (3oUN, 4y3Q, NAaf). Needs
-  fitted re-read: `c21_topk_mimic_iv_k95.csv`, `c21_topk_eicu_k95.csv`,
-  `c22_vladder_*_k95.csv` and `c23_coverage_rule.json` are direct. MIMIC-III at 100, 200 and
-  500 codes exists under fitted (`c12_topk_mimic_k95_fitted.csv`, already in the paper).
-  One training seed per corpus.
-- [ ] Per-corpus exponents at the 90, 95 and 99% targets (3oUN). Needs fitted re-read:
-  `c19_percorpus_thresholds.csv` is direct. Fitted band budgets at all three targets are in
-  `old_fitted/c7_threshold_refit_points.csv`.
+  on held-out bands (645r, 3oUN, 4y3Q). Done: `c18_holdout_*.csv`. Correct the response's
+  claim: on MIMIC-III, four steps reach 0.947 against the held-out split, not 0.95.
+- [ ] Replace "conditionally independent" for the one-step draw (645r) with: codes in a block
+  "are drawn without replacement from a single un-updated distribution, so no code's draw
+  conditions on the identity of other codes in the block." Also check the two other uses,
+  which are about masked diffusion models.
+- [ ] Rule in visit length and number of scored codes, K95 = 1.45 m^0.46 (V/200)^0.27, with the
+  per-corpus table and the length-by-coverage interaction (3oUN, 4y3Q, NAaf). Done:
+  `c21_*_k95.csv`, `c22_vladder_*_k95.csv`, `c23_coverage_rule.json`. One training seed per
+  corpus. The `estimator` field in `c21_*.json` wrongly says fitted.
+- [ ] Per-corpus exponents at the 90, 95 and 99% targets (3oUN). Done:
+  `c19_percorpus_thresholds.csv`.
 - [ ] Scope text (645r, 3oUN, 4y3Q, NAaf): call K95 a "model-relative, metric-specific
-  decoding budget" in the Abstract, Introduction and Section 4; add a short section on when
-  four steps suffice and when they do not (rare codes, held-out likelihood, structure across
-  visits); present the pooled rule as an empirical heuristic with a stated held-out error;
-  name subgroup fidelity as future work. Text only. Quote the submission's heterogeneity
-  cost (0.74 to 1.21 times), not the response's direct 0.81 to 1.13. The corpus jackknife
-  in the response is direct (`c15_jackknife.json`) and needs a fitted re-read if kept.
-- [ ] Presentation (NAaf, 4y3Q): move layer sizes, head counts and the auxiliary heads from
-  Section 3 to the appendix; say how synthetic diagnosis records are used and how block
-  decoding differs from one-shot and one-code-per-step generators; bring the HALO and
-  latent-diffusion results forward; discuss claims data, ICD-10, and procedure and
-  medication codes. Text only.
-- [ ] Wall-clock and throughput table for every corpus and the HALO checkpoint, with a
-  runtime column in Table 3 (4y3Q, NAaf). Exists (no budget is read): `c20_wallclock.csv`.
-- [ ] Mortality result in Section 5.1 and Table 3, labelled a single-task sanity check
-  (645r, NAaf). Exists (no budget is read): `c13_tstr_vs_k_mimic.json`.
-- [ ] Four-step share at N, N/2 and N/4 patients (3oUN). Exists (no budget is read):
-  `c16_cohort_size_mimic.json`.
+  decoding budget" in the Abstract, Introduction and Setup; a short section on when four
+  steps suffice and when they do not (rare codes, held-out likelihood, structure across
+  visits); the pooled rule as an empirical heuristic with a stated held-out error, never a
+  law; subgroup fidelity as future work. Corpus jackknife: `c15_jackknife.json`.
+- [ ] Presentation (NAaf, 4y3Q): move layer sizes, head counts and the auxiliary heads to the
+  appendix; say how synthetic diagnosis records are used and how block decoding differs from
+  one-shot and one-code-per-step generators; bring the HALO and latent-diffusion results
+  forward; discuss claims data, ICD-10, and procedure and medication codes.
+- [ ] Wall-clock and throughput for every corpus and the HALO checkpoint, with a runtime
+  column in the main results table (4y3Q, NAaf). Done: `c20_wallclock.csv`.
+- [ ] Mortality result in the main text, labelled a single-task sanity check (645r, NAaf).
+  Done: `c13_tstr_vs_k_mimic.json`.
+- [ ] Four-step share at N, N/2 and N/4 patients (3oUN). Done: `c16_cohort_size_mimic.json`.
+  Its score levels (0.523, 0.894, 0.912) differ from the main table's (0.546, 0.900, 0.918);
+  trace which checkpoint made those cohorts.
+- [ ] Check which of the items above the September draft already contains before editing.
 
 **(c) Candidate experiments reviewers asked for (none committed)**
 
@@ -210,17 +214,16 @@ named below are in `results/eval/paper1_iclr/` on the lab server, not in git.
 
 **(d) Code**
 
-- [ ] The paper-era scripts at `7e04294` default to the direct reading. Every `--protocol`
-  flag defaults to `direct`; pass `--protocol fitted` (`make_iclr_figs.k95_from_fit`) to
-  get the submission's numbers. `response_analyses.py` (c17 to c20), `vocab_band_ladder.py`
-  (c22), `coverage_rule.py` (c23) and `jackknife_corpora.py` (c15) have no flag and read
-  direct only. Plain `*_k95.csv` files are direct; `*_k95_fitted.csv` and `old_fitted/`
-  hold fitted readings. `c21_*.json` names the saturating fit as its estimator, but its
-  `_k95.csv` values are direct.
-- [ ] PyHealth port: MIMIC-III budget 3.20 against the paper's 3.74. The gap is unexplained.
-  Known differences from the paper code: one training seed (paper: three); step grid 1, 2,
-  4, 8, full (paper: 1 to 8, 16, 32, 39); plain AdamW without the one-cycle schedule or
-  mixed precision; no Bernoulli one-step head or visit fields.
+- [ ] Switch `read_step_budget` on this branch back to the direct reading (as in commit
+  `53a6cb72`) and keep the fitted reading as an option for the appendix check. It currently
+  implements the fitted reading.
+- [ ] PyHealth port gap on MIMIC-III: budget 3.65 direct (3.20 fitted) against the draft's
+  3.91 (submission 3.74 fitted). Unexplained. Known differences from the paper code: one
+  training seed (paper: three); step grid 1, 2, 4, 8, full (paper: 1 to 8, 16, 32, 39); plain
+  AdamW without the one-cycle schedule or mixed precision; no Bernoulli one-step head or
+  visit fields.
+- [ ] Paper-era scripts at `7e04294`: `--protocol` defaults to `direct`; plain `*_k95.csv`
+  files are direct; `*_k95_fitted.csv` and `old_fitted/` hold the fitted check.
 - [ ] Pull request to `sunlabuiuc/PyHealth`: not opened. Ask Andy before opening it.
 
 ## Data access
