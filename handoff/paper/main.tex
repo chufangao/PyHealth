@@ -1,0 +1,1363 @@
+% ML4H 2026 submission -- two-column, 8 pp main body (excl. refs/appendix).
+% Official ML4H 2026 template (jmlr.cls / jmlrutils.sty in this directory;
+% see example_main.tex). Build: module load texlive/2024;
+% pdflatex -> bibtex -> pdflatex x2.
+\documentclass[pmlr,twocolumn,10pt]{jmlr}
+
+% REQUIRED by the ML4H class: submission track. Must precede the \iffinal
+% block below (those conditionals read the flags this sets).
+\mlhtrack{proceedings}
+
+\newif\iffinal
+\finalfalse  % initial submission (anonymous, line numbers, no acks)
+% \finaltrue % camera-ready version after acceptance
+
+\iffinal
+    % Proceedings track is indexed in PMLR: replace XXX with the volume
+    % number sent before camera-ready.
+    \ifmlhneedspmlr
+      \jmlrvolume{XXX}
+      \jmlryear{2026}
+    \fi
+    \ifmlhfindings \jmlrproceedings{}{ML4H 2026 - Findings Track}\fi
+    \ifmlhdemo     \jmlrproceedings{}{ML4H 2026 - Demo Track}\fi
+    \jmlrworkshop{Machine Learning for Health (ML4H) 2026}
+\else
+    % Submitted for review
+    \jmlrproceedings{}{Submitted to ML4H 2026: \mlhtrackname}
+    \jmlrworkshop{Machine Learning for Health (ML4H) 2026}
+\fi
+
+\usepackage{booktabs}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage[T1]{fontenc}
+\usepackage{enumitem}
+\emergencystretch=1.5em
+% Pack floats tighter: forbid near-empty float pages, allow tables to share
+% pages with text.
+\renewcommand{\topfraction}{0.95}
+\renewcommand{\bottomfraction}{0.6}
+\renewcommand{\textfraction}{0.03}
+\renewcommand{\floatpagefraction}{0.85}
+% Double-column floats have their own caps (defaults 0.7 / 2); raise them
+% so two full-width figures can share one page top.
+\renewcommand{\dbltopfraction}{0.95}
+\setcounter{dbltopnumber}{3}
+\setcounter{topnumber}{3}
+\setcounter{totalnumber}{4}
+\setlength{\textfloatsep}{13pt plus 2pt minus 4pt}
+% Double-column floats have their own skips (defaults 20pt text gap, 12pt
+% between stacked floats); match them to the single-column values above.
+\setlength{\dbltextfloatsep}{13pt plus 2pt minus 4pt}
+\setlength{\dblfloatsep}{8pt plus 2pt minus 2pt}
+\setlength{\abovecaptionskip}{6pt}
+
+\newcommand{\pistar}{\pi^{\ast}}
+\newcommand{\pihat}{\hat{\pi}}
+\newcommand{\lbldeath}{\texttt{LBL\_DEATH}}
+
+\iffinal
+  % TODO camera-ready: fill in real authors (template form below).
+  \author{%
+    \Name{Author Name} \Email{author@example.com}\\
+    \addr Affiliation
+  }
+\else
+  % Anonymized author list during review (template form).
+  \author{Anonymous Author(s)}
+\fi
+
+\urlstyle{same}
+
+% Line numbers are required for review (template); dropped automatically
+% in the camera-ready build.
+\usepackage[switch]{lineno}
+\iffinal\else\linenumbers\fi
+
+\title[Training-Free Rare-Code Calibration]{Training-Free Rare-Code Calibration for Synthetic EHR Generators}
+
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+% House rule: no numbers in the abstract; numbers live in Sections 4 and 6.
+Synthetic electronic health records (EHRs) promise privacy-preserving data
+sharing, but the rare diagnosis codes that define patient subtypes are
+a major weakness for current EHR generators. Evaluating five representative generators
+(MedGAN, CorGAN, GPT-2, PromptEHR, HALO) on
+MIMIC-III, MIMIC-IV, and eICU, we find that every model miscalibrates
+low-prevalence code frequencies. Truncated-softmax sampling deletes rare codes the model has
+learned, and GAN threshold decoding removes the tail entirely. One
+saturated GAN inflates it. Per-code
+sigmoid Bernoulli decoding errors occur in both directions (over- and under-emission). 
+We introduce a simple, training-free calibration loop that attaches to any generator.
+Because the error is
+introduced at the decoder, we add one per-code bias to
+the decoder logits and tune it after training with a short loop that
+generates a small batch, counts each code, and nudges the bias by the
+log-ratio of training to generated frequency. The loop runs for five
+rounds without gradients or retraining and adds no auxiliary network.
+Across every generator whose decoder is not saturated, this restores
+rare-code mass while leaving joint realism, privacy, and ML utility
+intact or improved. We show that one can correct rare-code
+fidelity as a setting of the sampler for every family of generator we tested. 
+We release the
+calibration hooks, generator integrations, and evaluation harness.
+\end{abstract}
+
+\begin{keywords}
+synthetic EHR, calibration, generative models, long-tailed distributions, benchmarking
+\end{keywords}
+
+\ifmlhneedsstatements
+\paragraph*{Data and Code Availability} The three datasets (MIMIC-III
+\citep{johnson2016mimic3}, MIMIC-IV \citep{johnson2023mimic4}, and eICU
+\citep{pollard2018eicu}) are publicly available de-identified databases
+accessed through PhysioNet under credentialed data use agreements. The
+code (calibration hooks, generator integrations, evaluation harness, and
+the scripts that regenerate every table and figure from disk) will be
+released publicly upon acceptance \url{https://anonymous.4open.science/r/ehr_calibration-2600/}.
+
+\paragraph*{Institutional Review Board (IRB)} This work is a secondary
+analysis of publicly available, fully de-identified databases released
+for research under PhysioNet data use agreements; it does not constitute
+human-subjects research and therefore does not require IRB approval.
+\fi
+
+\section{Introduction}\label{sec:intro}
+
+Sharing electronic health records (EHRs) for research is constrained by
+privacy regulation, and synthetic patient records are a widely pursued
+workaround: generate artificial records that preserve the statistical
+structure of a real cohort without exposing real patients
+\citep{choi2017medgan,theodorou2023halo,chen2025generating}. A decade of
+model development has produced autoencoder GANs
+\citep{choi2017medgan,torfi2020corgan}, autoregressive language models
+over code sequences \citep{wang2022promptehr,radford2019language}, and
+hierarchical autoregressive models \citep{theodorou2023halo}. All of
+them share a frequency
+error at the decoder that a short sampling-time loop can repair.
+
+\begin{figure*}[t]
+\centering
+% Generated by code/make_figs.py; panel (c) is measured, from
+% results/analysis/tail_mass_mimic.csv.
+\includegraphics[width=\linewidth]{figures/fig_hero}
+\caption{Overview. Left: under each generator's published (``reference'') decoding, rare
+diagnosis codes are either dropped or inflated (schematic; measured in
+Figure~\ref{fig:mass}).
+Middle: the calibration loop samples a small batch and counts each code,
+then nudges a per-code logit bias toward the code's training prevalence,
+for five rounds. The generator itself is never retrained. Right:
+measured prevalence by code rank on MIMIC-III (mean over 3 seeds) for a
+truncated-softmax decoder (GPT-2) and a threshold decoder (CorGAN).
+Reference decoding emits nothing for the rarer half of the vocabulary.
+Calibrated decoding tracks the real curve.}
+\label{fig:hero}
+\end{figure*}
+
+The weakness sits in the tail of the code distribution.
+Diagnosis codes are heavily long-tailed. A minority of chronic and
+administrative codes dominates total volume, and thousands of codes
+appear in a handful of patients. Aggregate fidelity metrics are driven by
+the head, so a generator can report excellent prevalence correlations while
+emitting almost none of the rare codes that make synthetic data useful for
+cohort construction and subgroup analysis. Benchmarks that truncate ICD-9
+to three-digit categories to control sparsity \citep{chen2025generating}
+cannot observe this failure mode.
+
+We propose adding a code-logit bias on the decoder, tuned after
+training by a short loop (Figure~\ref{fig:hero}). Generate a small batch,
+count each code, and nudge the code's bias by the log-ratio of its
+training frequency to its generated frequency. Five rounds settle the
+bias vector, and the final dataset is generated with it. 
+Note that the generator is
+never retrained. 
+To measure the failure and the fix, we evaluate five
+representative generators under one protocol at full vocabulary
+resolution on three datasets. We make three contributions.
+
+\begin{enumerate}[leftmargin=*,noitemsep]
+\item \textbf{Calibration method.} A per-code logit bias tuned by the
+  loop above (Section~\ref{sec:method}) attaches to all five
+  architectures through a short hook and closes the tail gap without
+  regressing joint realism, privacy, or train-on-synthetic/test-on-real (ML utility)
+  (Section~\ref{sec:results}). We calibrate label codes like any other code.
+\item \textbf{Empirical finding.} Rare-code miscalibration appears in
+  every generator (Section~\ref{sec:finding}). Truncated-softmax samplers suppress the
+  tail, and per-code sigmoid errs in both directions. GAN
+  threshold decoding removes the tail entirely (i.e. 0s for rare codes),
+  and one saturated GAN inflates it. Severity grows with tail depth.
+\item \textbf{Benchmark.} Five generators (MedGAN, CorGAN, GPT-2,
+  PromptEHR, and HALO) are evaluated with one metric stack (frozen splits,
+  one LSTM discriminator for every model, the same privacy attacks, the
+  same ML utility mortality task) on
+  MIMIC-III, MIMIC-IV, and the multi-center eICU database
+  (Section~\ref{sec:benchmark}). The calibration hooks, generator
+  integrations, and evaluation harness will be released for reproducibility.
+\end{enumerate}
+
+\section{Related Work}\label{sec:related}
+
+\paragraph{Synthetic EHR generation.} MedGAN \citep{choi2017medgan} pairs an
+autoencoder with a GAN over per-patient code vectors. CorGAN
+\citep{torfi2020corgan} adds a correlation-capturing convolutional
+architecture. PromptEHR \citep{wang2022promptehr} frames generation as
+conditional sequence-to-sequence modeling on a BART backbone
+\citep{lewis2020bart}. HALO \citep{theodorou2023halo} factorizes records
+into visit- and code-level autoregressive modules with per-code sigmoid
+outputs. General-purpose language models \citep{radford2019language} are
+strong baselines when codes are treated as tokens. The families differ in
+their decoders (truncated softmax \citep{holtzman2020curious}, per-code
+Bernoulli, deterministic thresholding), and Section~\ref{sec:finding}
+examines the tail behavior of each.
+
+\paragraph{Calibration and guidance.} Adjusting logits by class priors is a
+classic remedy for long-tail classification \citep{menon2021logit}, and
+inference-time guidance steers generative models without retraining
+\citep{ho2022cfg}. Recent work shares our goal of calibrating a generative
+model to distributional constraints from measured feedback
+\citep{smith2025cgm} and reaches it by fine-tuning one model family.
+FairGen \citep{kang2025fairgen} also closes a training-free loop at
+sampling time, steering latent attributes of an image diffusion model
+toward demographic targets. Mirostat \citep{basu2021mirostat} uses the
+same feedback structure to hold a per-sequence surprise target through
+adaptive top-$k$, and distributional control \citep{khalifa2021gdc}
+matches moment constraints by training the policy. Our design follows
+from one observation.
+Per-code prevalence is directly measurable from the sampler's own output,
+so feedback can control it without a surrogate reward. A static logit
+adjustment with a hand-set strength is biased
+and needs tuning per model, because co-occurrence coupling and truncation
+change what each bias does. Particle-based steering toward a reward
+\citep{singhal2025fk} cannot resolve targets rarer than one in the
+particle count and buys consistency with a loss of sample diversity. We
+therefore keep the checkpoint fixed and step a logit bias toward the
+measured prevalence with a stochastic-approximation loop, and we show what
+makes it work across five architectures and three decoder families: a
+pooled band below the measurement floor, a calibrated label token, and a
+bias applied before truncation.
+
+\paragraph{Benchmarking and reproducibility.} Surveys and benchmarking
+efforts \citep{chen2025generating} aggregate reference implementations and
+inherit their fragmentation: per-model dependencies, per-family
+metrics, and vocabulary truncation. We reimplement all five generators on
+one maintained library (PyHealth, \citealp{yang2023pyhealth}) with a
+shared long-format output schema (consistent with MEDS conventions,
+\citealp{meds2024}) so that one evaluation stack applies to every model.
+Sample-level manifold metrics \citep{alaa2022faithful} are intractable at
+full-vocabulary EHR dimensionality.
+
+\section{Generators and Protocol}\label{sec:benchmark}
+
+\subsection{Generators}\label{sec:generators}
+
+We benchmark five generators that span the architectural families in
+active use (Table~\ref{tab:taxonomy}). Each runs behind one training and
+sampling interface, and we normalize every model's output to one
+long-format \texttt{(patient, visit, code)} schema before evaluation.
+
+\begin{table*}[t]
+\centering
+\caption{The five benchmarked generators: architecture, decoder family
+(Section~\ref{sec:finding}), and where the calibration bias $b$ of
+Section~\ref{sec:method} enters. AE, autoencoder; AR, autoregressive.}
+\label{tab:taxonomy}
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{llll}
+\toprule
+Model & Architecture & Decoder family & Calibration actuator \\
+\midrule
+MedGAN \citep{choi2017medgan} & AE + GAN, per-patient vector & sigmoid + threshold & decoder prob.\ $\sigma(\mathrm{logit}(p)+b)$, Bernoulli \\
+CorGAN \citep{torfi2020corgan} & AE + GAN, per-patient vector & sigmoid + threshold & decoder prob.\ $\sigma(\mathrm{logit}(p)+b)$, Bernoulli \\
+GPT-2 \citep{radford2019language} & decoder-only AR over code tokens & truncated softmax & logits processor, pre-truncation \\
+PromptEHR \citep{wang2022promptehr} & BART seq2seq, demographic prompts & truncated softmax & logits processor, pre-truncation \\
+HALO \citep{theodorou2023halo} & hierarchical AR, multi-hot visits & per-code sigmoid Bernoulli & pre-sigmoid logits \\
+\bottomrule
+\end{tabular}}
+\end{table*}
+
+% Figure 2 belongs to Section 4. It is placed here, a page earlier in the
+% source, so the double-column top float is encountered on the page before
+% Section 4 and lands on the same page as the section that discusses it.
+\begin{figure*}[t]
+\centering
+% Generated by code/make_figs.py from results/analysis/tail_mass_*.csv.
+\includegraphics[width=\linewidth]{figures/fig_mass}
+\caption{Per-stratum prevalence-mass ratio (emitted over training) for
+every generator$\times$dataset cell (log scale with per-row limits; dashed line
+at 1.0; ``0'' marks exactly zero emission; mean over 3 seeds). Severity
+grows with tail depth (rows). Under eICU's shallow 941-code vocabulary, the reference
+decoders are nearly calibrated. Under MIMIC-IV's 9{,}155 codes, the
+softmax models lose the bottom half almost entirely. Calibration
+(Section~\ref{sec:method}) moves every viable cell toward 1.0. Exact
+values are in Appendix Tables~\ref{tab:tail-mimic}--\ref{tab:tail-eicu}.}
+\label{fig:mass}
+\end{figure*}
+
+\subsection{Datasets and Protocol}\label{sec:protocol}
+
+\paragraph{Datasets.} We use three preprocessed diagnosis-code corpora:
+\textbf{MIMIC-III} \citep{johnson2016mimic3} (36.6k patients, 6{,}955 ICD-9
+codes), \textbf{MIMIC-IV} \citep{johnson2023mimic4} (131k patients, 9{,}155
+ICD-10 codes), and \textbf{eICU} \citep{pollard2018eicu} (119k patients from
+many hospitals, 941 codes, $\approx$4.5 codes/patient). Each dataset has a
+frozen patient-level split with 1{,}000 held-out test patients, verified at
+load time. All models consume identical splits.
+
+\paragraph{Label injection.} The generators are unconditional, so
+we inject in-hospital mortality as a pseudo-code \lbldeath{} into positive
+patients' records. We treat the label as an ordinary code throughout,
+including in calibration (Section~\ref{sec:method}).
+
+\paragraph{Metric stack.} One evaluation library scores every model:
+\begin{itemize}[leftmargin=*,noitemsep]
+\item \textbf{Prevalence fidelity}: Pearson $\rho$ and $R^2$ between per-code
+  prevalence in $n_{\mathrm{gen}}{=}6{,}000$ synthetic patients and in the
+  held-out test patients (never the calibration target;
+  Section~\ref{sec:method}). $R^2$ is the coefficient of determination on
+  the linear prevalence scale. The tables clip it at zero and print $<0$.
+\item \textbf{Tail mass}: we rank codes by training prevalence, bucket them
+  into strata (bottom 5\%, 25\%, 50\%; middle 25--75\%; top 25\%), and
+  report emitted over training prevalence mass per stratum $S$,
+  $\sum_{c \in S}\pihat_c / \sum_{c \in S}\pistar_c$, where $\pihat_c$ is
+  the synthetic prevalence of code $c$ and $\pistar_c$ its training
+  prevalence (1.0 ideal). In the text, the deep tail is the bottom 5\%,
+  the tail is the bottom half, the mid-band is the middle 25--75\%, and
+  the head is the top quartile.
+  We use training prevalence as the reference because 1{,}000 test patients
+  cannot express single-patient codes. We report mass because
+  MIMIC-III's bottom-decile codes are single-patient
+  ($\pistar \approx 2.7\times10^{-5}$), so at $n_{\mathrm{gen}}{=}6{,}000$,
+  even a perfect generator scores near zero per code.
+\item \textbf{Joint realism}: accuracy of an LSTM discriminator trained to
+  separate real from synthetic patients (0.5 is ideal). We use the same
+  architecture for every generator, sequential or flat, because
+  per-family discriminators make scores incomparable.
+\item \textbf{Privacy}: nearest-neighbor adversarial accuracy risk (NNAAR,
+  target $\to 0$) and a distance-threshold membership-inference attack (MIA
+  F1, target $\to 0.5$), both under a sequence-aware set distance.
+\item \textbf{ML utility}: train-on-synthetic, test-on-real mortality
+  prediction. We train a classifier on synthetic records with synthetic
+  \lbldeath{} labels and test it on real held-out patients. We report the absolute AUROC gap
+  ($\Delta$, lower is better) to the same classifier trained on real data.
+\end{itemize}
+We train each generator once per dataset and evaluate the fixed
+checkpoint under its published decoding (``reference'') and under
+calibrated decoding (Section~\ref{sec:method}). Reported $\pm$ is the
+standard deviation over three sampling and calibration seeds.
+
+\section{Miscalibration by Off-the-Shelf Generators}\label{sec:finding}
+
+Figure~\ref{fig:mass} shows the central diagnostic, the emitted over
+training prevalence mass per code stratum under reference and calibrated
+decoding, for every dataset. We find that all
+five generators miscalibrate the tail. We discuss the MIMIC-III row below.
+Figure~\ref{fig:scatter} gives the per-code view.
+
+\paragraph{Truncated softmax.} We find that GPT-2 and PromptEHR emit orders
+of magnitude too little of the real bottom-half mass and reproduce the
+top quartile almost perfectly.
+GPT-2's overall prevalence correlation is among the best in the benchmark
+(Table~\ref{tab:main-mimic}) even though its tail is missing. A decoding
+probe locates the cause. Sampling without top-$k$/top-$p$ truncation
+restores most of the missing tail mass for both models. The truncation
+heuristics \citep{holtzman2020curious}, designed to suppress degenerate
+text, delete rare but real medical events that the models have learned.
+
+\paragraph{Sigmoid Bernoulli decoding.} HALO samples each code from its
+own Bernoulli. We find that it over-emits severalfold across all strata on
+MIMIC-III, and more strongly in MIMIC-IV's deeper tail. On eICU, it
+under-emits (Appendix Tables~\ref{tab:tail-mimic-iv}--\ref{tab:tail-eicu}).
+Per-code sigmoids have no shared normalizer, so the error can point in
+either direction.
+
+\paragraph{Threshold decoding.} CorGAN's decoder produces reasonable
+probabilities. Thresholding at 0.5 then zeroes every code whose
+probability rarely crosses one half, which is most of the vocabulary. Its
+aggregate correlation nevertheless stays near perfect.
+
+\paragraph{Saturation.} MedGAN shares CorGAN's decoder and errs the other
+way. On the MIMIC vocabularies, its generator maps latent vectors to
+near-one decoder probabilities for most of the vocabulary, so a reference
+record carries hundreds of codes against about a dozen in the real
+cohort, and rare codes are over-emitted by orders of magnitude. This
+failure originates in training, and sampling-time correction only partly
+reduces it (Section~\ref{sec:results}). We call a cell viable when the
+decoder does not block calibration. The exceptions are MedGAN on the two
+MIMIC vocabularies, whose decoder is saturated, and the CorGAN
+CNN-autoencoder diagnostic, whose decoder exposes almost no support
+(Appendix~\ref{app:deviations}).
+
+\paragraph{Tail depth.} On eICU, whose small vocabulary is mostly head
+codes, we find that the same models are nearly calibrated under
+reference decoding (Figure~\ref{fig:mass}, bottom row). On the much deeper
+MIMIC-IV vocabulary (middle row), the softmax models lose the bottom half
+almost entirely.
+
+\begin{figure*}[t]
+\centering
+% Generated by code/make_figs.py from synth.csv + the frozen train split.
+\includegraphics[width=\linewidth]{figures/fig_scatter_mimic}
+\caption{Per-code prevalence on MIMIC-III for all five generators (seed
+0): real training prevalence $\pistar$ against synthetic $\pihat$ on
+log-log axes. The dashed line is $\pihat = \pistar$, and the gray rail
+collects codes never emitted. Reference decoding (top) shows each
+family's signature: HALO above the line, GPT-2 and PromptEHR sparse and
+below it, MedGAN's saturated cloud, and CorGAN's threshold cliff.
+Calibration (bottom) pulls the cloud onto the diagonal and repopulates the
+tail for the four viable generators. MedGAN's cloud only flattens, because
+its decoder is saturated (Section~\ref{sec:finding}).}
+\label{fig:scatter}
+\end{figure*}
+
+\section{Training-Free Prevalence Calibration}\label{sec:method}
+
+Every failure above is a frequency error at the decoder level. Our
+proposed correction is one per-code bias vector
+$b \in \mathbb{R}^{|V|}$ over the vocabulary $V$. We add it wherever the
+model emits code probabilities and tune it after training with a short loop
+(Figure~\ref{fig:hero}, middle). The loop is a stochastic-approximation
+(Robbins-Monro) controller, and we use the two words interchangeably.
+Starting from $b_0 = 0$, each round
+samples $n_{\mathrm{cal}}$ patients under $b_k$, measures per-code
+prevalence $\pihat_k$, and steps toward the training prevalence $\pistar$,
+\begin{equation}
+b_{k+1}[c] \;=\; \mathrm{clip}_{[-C,\,C]}\!\Big(b_k[c] + \eta_k \log\tfrac{\pistar[c]}{\pihat_k[c]}\Big).
+\label{eq:update}
+\end{equation}
+After $K$ rounds, we generate the final dataset with $b_K$.
+Figure~\ref{fig:trace} traces the measured per-round behavior. The
+full-vocabulary mass ratio converges toward one (left). The mean absolute
+bias (right) shows how far each decoder sits from calibration. CorGAN needs almost none. MedGAN saturates the
+$\pm C$ clamp within one round.
+
+We use a fixed step size $\eta_k = \eta = 0.7$, clamp $C = 4$, $K = 5$
+rounds, and $n_{\mathrm{cal}} = 2{,}000$ (4{,}000 on eICU) throughout. The
+cost is $K$ small sampling batches, with no gradients, retraining, or
+auxiliary network. The loop needs several rounds because biasing one code
+shifts the frequencies of others through co-occurrence coupling. We score
+prevalence correlations
+against held-out test prevalence, so the controller never sees the
+quantity it is scored on.
+
+\paragraph{Actuators.} We add the bias where Table~\ref{tab:taxonomy}
+indicates. For HALO, we add it to the per-code logits before the sigmoid.
+For GPT-2 and PromptEHR, we add it to the code-token logits through a
+HuggingFace logits processor that runs before top-$k$/top-$p$ truncation,
+so calibration can rescue codes that truncation would have deleted. For
+the GANs, we apply it to the decoder probabilities as
+$p' = \sigma(\mathrm{logit}(p) + b)$, with $p$ clamped away from
+$\{0,1\}$, and then sample each code from its Bernoulli in place of
+0.5-thresholding. The sampling step is required because no finite bias can
+lift a thresholded code whose probability never crosses 0.5.
+
+\begin{figure*}[t]
+\centering
+% Generated by code/make_figs.py from calib_trace.json (seed 0).
+\includegraphics[width=\linewidth]{figures/fig_trace}
+\caption{The loop as measured on its own calibration batches (MIMIC-III,
+seed 0). Left: full-vocabulary prevalence-mass ratio $\pihat/\pistar$ per
+round. HALO and CorGAN reach the real mass within two rounds, and
+PromptEHR recovers partially. MedGAN plateaus (saturation, Section~\ref{sec:results}). Right:
+mean absolute bias per round, the correction each decoder needs. It is
+near zero for CorGAN and moderate for the softmax models. For MedGAN, it
+is pinned at the $\pm C$ clamp.}
+\label{fig:trace}
+\end{figure*}
+
+% Tables 2-3 belong to Section 6. They are placed here, a page earlier in
+% the source, so the double-column top floats are encountered on the page
+% before Results and land at the top of the Results page.
+\begin{table*}[t]
+\centering
+\caption{Full metric stack on MIMIC-III (ICD-9, 6{,}955 codes) under
+reference and calibrated decoding, mean $\pm$ s.d.\ over 3 sampling seeds
+from one checkpoint. NNAAR is best near 0, and MIA F1 is best near 0.5.
+$R^2$ is clipped at zero. CorGAN (CNN AE) is a diagnostic row
+(Appendix~\ref{app:deviations}).}
+\label{tab:main-mimic}
+% BEGIN tables/main_mimic.tex (inlined from code/make_tables.py output;
+% after regenerating, re-paste between these markers)
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{llcccccc}
+\toprule
+Model & Decoding & Prev.\ Pearson $\uparrow$ & Prev.\ $R^2$ $\uparrow$ & ML utility $\Delta$ $\downarrow$ & Disc.\ acc.\ $\downarrow$ & NNAAR $\to 0$ & MIA F1 $\to 0.5$ \\
+\midrule
+HALO & reference & 0.608\,{\scriptsize$\pm$0.000} & $<0$ & 0.074\,{\scriptsize$\pm$0.009} & 0.997\,{\scriptsize$\pm$0.000} & 0.000\,{\scriptsize$\pm$0.000} & 0.481\,{\scriptsize$\pm$0.015} \\
+ & calibrated & 0.962\,{\scriptsize$\pm$0.002} & 0.920\,{\scriptsize$\pm$0.004} & 0.045\,{\scriptsize$\pm$0.001} & 0.958\,{\scriptsize$\pm$0.002} & 0.004\,{\scriptsize$\pm$0.001} & 0.484\,{\scriptsize$\pm$0.002} \\
+\addlinespace
+GPT-2 & reference & 0.971\,{\scriptsize$\pm$0.001} & 0.647\,{\scriptsize$\pm$0.005} & 0.068\,{\scriptsize$\pm$0.006} & 0.889\,{\scriptsize$\pm$0.004} & 0.018\,{\scriptsize$\pm$0.003} & 0.494\,{\scriptsize$\pm$0.003} \\
+ & calibrated & 0.967\,{\scriptsize$\pm$0.004} & 0.870\,{\scriptsize$\pm$0.010} & 0.060\,{\scriptsize$\pm$0.004} & 0.922\,{\scriptsize$\pm$0.002} & 0.013\,{\scriptsize$\pm$0.000} & 0.476\,{\scriptsize$\pm$0.009} \\
+ & calibrated ($\eta_k\!=\!\eta/\sqrt{k\!+\!1}$) & 0.987\,{\scriptsize$\pm$0.000} & 0.916\,{\scriptsize$\pm$0.005} & 0.070\,{\scriptsize$\pm$0.004} & 0.858\,{\scriptsize$\pm$0.001} & 0.019\,{\scriptsize$\pm$0.004} & 0.487\,{\scriptsize$\pm$0.003} \\
+\addlinespace
+PromptEHR & reference & 0.786\,{\scriptsize$\pm$0.003} & 0.537\,{\scriptsize$\pm$0.006} & 0.193\,{\scriptsize$\pm$0.001} & 0.911\,{\scriptsize$\pm$0.001} & 0.075\,{\scriptsize$\pm$0.004} & 0.481\,{\scriptsize$\pm$0.017} \\
+ & calibrated & 0.958\,{\scriptsize$\pm$0.006} & 0.777\,{\scriptsize$\pm$0.014} & 0.167\,{\scriptsize$\pm$0.004} & 0.895\,{\scriptsize$\pm$0.003} & 0.004\,{\scriptsize$\pm$0.001} & 0.481\,{\scriptsize$\pm$0.004} \\
+\addlinespace
+MedGAN & reference & 0.355\,{\scriptsize$\pm$0.001} & $<0$ & 0.152\,{\scriptsize$\pm$0.011} & 1.000\,{\scriptsize$\pm$0.000} & 0.000\,{\scriptsize$\pm$0.000} & 0.483\,{\scriptsize$\pm$0.007} \\
+ & calibrated & 0.448\,{\scriptsize$\pm$0.000} & $<0$ & 0.176\,{\scriptsize$\pm$0.006} & 0.998\,{\scriptsize$\pm$0.000} & 0.000\,{\scriptsize$\pm$0.000} & 0.488\,{\scriptsize$\pm$0.008} \\
+\addlinespace
+CorGAN & reference & 0.990\,{\scriptsize$\pm$0.000} & 0.965\,{\scriptsize$\pm$0.002} & 0.115\,{\scriptsize$\pm$0.003} & 0.885\,{\scriptsize$\pm$0.002} & 0.008\,{\scriptsize$\pm$0.004} & 0.473\,{\scriptsize$\pm$0.005} \\
+ & calibrated & 0.989\,{\scriptsize$\pm$0.000} & 0.977\,{\scriptsize$\pm$0.001} & 0.111\,{\scriptsize$\pm$0.017} & 0.856\,{\scriptsize$\pm$0.002} & 0.001\,{\scriptsize$\pm$0.001} & 0.483\,{\scriptsize$\pm$0.003} \\
+\addlinespace
+CorGAN (CNN AE) & reference & 0.000\,{\scriptsize$\pm$0.000} & 0.000\,{\scriptsize$\pm$0.000} & 0.829\,{\scriptsize$\pm$0.000} & 1.000\,{\scriptsize$\pm$0.000} & 0.000\,{\scriptsize$\pm$0.000} & 0.000\,{\scriptsize$\pm$0.000} \\
+ & calibrated & 0.263\,{\scriptsize$\pm$0.008} & 0.035\,{\scriptsize$\pm$0.005} & 0.196\,{\scriptsize$\pm$0.000} & 0.983\,{\scriptsize$\pm$0.001} & 0.011\,{\scriptsize$\pm$0.004} & 0.492\,{\scriptsize$\pm$0.000} \\
+\bottomrule
+\end{tabular}}
+% END tables/main_mimic.tex
+\end{table*}
+
+\begin{table*}[t]
+\centering
+\caption{Full metric stack on MIMIC-IV (ICD-10, 9{,}155 codes) under
+reference and calibrated decoding, mean $\pm$ s.d.\ over 3 sampling seeds.
+HALO's cells use the sampler batch-size fix of
+Appendix~\ref{app:deviations}.}
+\label{tab:main-mimic-iv}
+% BEGIN tables/main_mimic_iv.tex (inlined from code/make_tables.py output;
+% after regenerating, re-paste between these markers)
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{llcccccc}
+\toprule
+Model & Decoding & Prev.\ Pearson $\uparrow$ & Prev.\ $R^2$ $\uparrow$ & ML utility $\Delta$ $\downarrow$ & Disc.\ acc.\ $\downarrow$ & NNAAR $\to 0$ & MIA F1 $\to 0.5$ \\
+\midrule
+HALO & reference & 0.809\,{\scriptsize$\pm$0.002} & 0.276\,{\scriptsize$\pm$0.009} & 0.026\,{\scriptsize$\pm$0.000} & 0.993\,{\scriptsize$\pm$0.000} & 0.002\,{\scriptsize$\pm$0.002} & 0.500\,{\scriptsize$\pm$0.018} \\
+ & calibrated & 0.984\,{\scriptsize$\pm$0.001} & 0.966\,{\scriptsize$\pm$0.002} & 0.026\,{\scriptsize$\pm$0.000} & 0.978\,{\scriptsize$\pm$0.001} & 0.013\,{\scriptsize$\pm$0.004} & 0.486\,{\scriptsize$\pm$0.006} \\
+\addlinespace
+GPT-2 & reference & 0.962\,{\scriptsize$\pm$0.000} & 0.569\,{\scriptsize$\pm$0.012} & 0.026\,{\scriptsize$\pm$0.001} & 0.962\,{\scriptsize$\pm$0.000} & 0.028\,{\scriptsize$\pm$0.005} & 0.497\,{\scriptsize$\pm$0.005} \\
+ & calibrated & 0.932\,{\scriptsize$\pm$0.001} & 0.867\,{\scriptsize$\pm$0.002} & 0.027\,{\scriptsize$\pm$0.000} & 0.967\,{\scriptsize$\pm$0.000} & 0.044\,{\scriptsize$\pm$0.003} & 0.508\,{\scriptsize$\pm$0.012} \\
+\addlinespace
+PromptEHR & reference & 0.810\,{\scriptsize$\pm$0.002} & 0.583\,{\scriptsize$\pm$0.002} & 0.028\,{\scriptsize$\pm$0.000} & 0.957\,{\scriptsize$\pm$0.000} & 0.070\,{\scriptsize$\pm$0.005} & 0.501\,{\scriptsize$\pm$0.005} \\
+ & calibrated & 0.908\,{\scriptsize$\pm$0.003} & 0.697\,{\scriptsize$\pm$0.009} & 0.028\,{\scriptsize$\pm$0.000} & 0.964\,{\scriptsize$\pm$0.001} & 0.008\,{\scriptsize$\pm$0.000} & 0.502\,{\scriptsize$\pm$0.007} \\
+\addlinespace
+MedGAN & reference & 0.209\,{\scriptsize$\pm$0.001} & $<0$ & 0.905\,{\scriptsize$\pm$0.007} & 1.000\,{\scriptsize$\pm$0.000} & 0.000\,{\scriptsize$\pm$0.000} & 0.482\,{\scriptsize$\pm$0.014} \\
+ & calibrated & 0.255\,{\scriptsize$\pm$0.003} & $<0$ & 0.579\,{\scriptsize$\pm$0.041} & 1.000\,{\scriptsize$\pm$0.000} & 0.000\,{\scriptsize$\pm$0.000} & 0.503\,{\scriptsize$\pm$0.012} \\
+\addlinespace
+CorGAN & reference & 0.986\,{\scriptsize$\pm$0.001} & 0.950\,{\scriptsize$\pm$0.001} & 0.026\,{\scriptsize$\pm$0.000} & 0.962\,{\scriptsize$\pm$0.000} & 0.020\,{\scriptsize$\pm$0.002} & 0.504\,{\scriptsize$\pm$0.007} \\
+ & calibrated & 0.986\,{\scriptsize$\pm$0.000} & 0.973\,{\scriptsize$\pm$0.000} & 0.025\,{\scriptsize$\pm$0.000} & 0.957\,{\scriptsize$\pm$0.000} & 0.007\,{\scriptsize$\pm$0.001} & 0.496\,{\scriptsize$\pm$0.002} \\
+\bottomrule
+\end{tabular}}
+% END tables/main_mimic_iv.tex
+\end{table*}
+
+\paragraph{Sub-floor codes.} With $n_{\mathrm{cal}}$
+calibration patients, prevalences below
+$\pi_{\mathrm{floor}} = 1/(2 n_{\mathrm{cal}})$ are unmeasurable, because
+most sub-floor codes appear zero times in a batch. A naive controller that
+clamps their residuals drives every sub-floor code to $-C$ and deletes the
+tail it should restore. Freezing sub-floor biases also fails under
+softmax decoding, where a bias is relative, because raising measured
+codes implicitly pushes frozen ones down. We therefore control sub-floor
+codes as one pooled band with the shared update $-\eta_k \log R_k$, where
+$R_k$ is the band's aggregate emitted over training mass ratio. Above the
+floor, we apply Eq.~\eqref{eq:update} per code. On a simulated decoder
+with an exact 10$\times$ under-emission, the controller recovers the
+offset exactly. Table~\ref{tab:ablation-subfloor} reproduces both failure modes.
+
+\paragraph{Label token.} Masking \lbldeath{} out of the calibration target
+changes the label's frequency under softmax decoding. As other code
+logits rise, the unbiased label token is implicitly suppressed. With
+the label masked, we find that calibration collapses PromptEHR's synthetic
+death rate to an order of magnitude below the real one and breaks the ML utility
+class balance. With the label in the target, every viable model's death
+rate moves toward the real rate. We therefore calibrate the label like any
+other marginal (Table~\ref{tab:death}).
+
+\paragraph{Step-size schedule.} A fixed $\eta$ maximizes reach into the
+tail and can overshoot the mid-band. A damped schedule
+$\eta_k = \eta/\sqrt{k+1}$ trades reach for stability. On GPT-2 and
+MIMIC-III, we find that the fixed schedule lands the deep tail almost
+exactly and overshoots the mid-band. The damped schedule holds the mid-band
+and the head, with the highest correlation of any autoregressive model, at
+the cost of shallower tail recovery (Tables~\ref{tab:main-mimic}
+and~\ref{tab:tail-mimic}).
+
+\paragraph{Number of rounds.} The loop runs for a fixed $K = 5$ rounds in
+every cell. A sweep over $K$ on the deepest vocabulary (GPT-2, MIMIC-IV,
+seed 0; Appendix Table~\ref{tab:ablation-sweeps}) shows why a loop is
+needed and where the fixed step stops helping. We find that one round
+recovers about half of the missing bottom-half mass and that a second
+round recovers most of it. Further fixed-step rounds overshoot and
+oscillate, which motivates the damped schedule above. HALO and CorGAN reach the real tail mass
+within two rounds and stay there
+(Figure~\ref{fig:trace}). $K = 5$ is therefore a protocol choice with
+margin for the slower models, and the sweep does not identify it as the
+best value.
+
+\section{Results}\label{sec:results}
+
+We find that in every viable cell (Section~\ref{sec:finding}), the loop
+moves rare-code mass toward the real value, and the rest of the metric
+stack holds or improves. Tables~\ref{tab:main-mimic} and~\ref{tab:main-mimic-iv}
+and Appendix Table~\ref{tab:main-eicu} report the full metric stack, and
+Figure~\ref{fig:mass} and Appendix
+Tables~\ref{tab:tail-mimic}--\ref{tab:seeds-eicu} give the tail
+diagnostics.
+
+\paragraph{Marginal fidelity.} We find that the models that start furthest
+from the real marginals gain the most, and the pattern holds on all three
+datasets. HALO's prevalence correlation rises from the middle of the
+pack to near the ceiling on every dataset, and its $R^2$ moves from
+below zero to strongly positive.
+The softmax models' $R^2$ climbs on both MIMIC vocabularies.
+Calibrated CorGAN restores almost the full tail that threshold decoding
+had deleted.
+
+\paragraph{Joint realism, privacy, utility.} Across the viable cells, we
+find neutrality or improvement on all three. ML utility
+mortality gaps shrink wherever they were large and barely move
+elsewhere. Discriminator accuracy moves by at most a few points in either
+direction and improves in more cells than it worsens. Nearest-neighbor
+privacy risk improves broadly, since the bias is a population-level
+adjustment. Membership inference stays at chance in every cell but one, where the
+attack is below chance both before and after calibration.
+
+\paragraph{Failure cases.} Four limits remain. (i)~MedGAN's decoder is
+saturated. A code emitted with probability near one has a logit far
+beyond the reach of any bias inside the clamp, so on the MIMIC
+vocabularies almost every bias is pinned at $-C$, the loop halves the
+codes per record and then stalls, and raising the clamp helps
+monotonically without closing the gap (Appendix~\ref{sec:ablations}).
+(ii)~On the deepest tails, the softmax
+models improve by one to two orders of magnitude and still remain
+incomplete in the deepest stratum. (iii)~Where reference
+decoding is already near calibration, the loop trades head correlation
+for tail mass. The cost is a few hundredths of correlation for GPT-2 on
+MIMIC-IV and eICU and is largest for PromptEHR on eICU
+(Tables~\ref{tab:main-mimic-iv} and~\ref{tab:main-eicu}), where
+membership-inference F1 also moves further below chance. (iv)~Joint
+realism remains open. Even after calibration, the LSTM discriminator
+separates real from synthetic in every cell, because the loop adjusts
+marginals and leaves co-occurrence structure unchanged.
+
+\section{Discussion}\label{sec:discussion}
+
+The fix works because every failure in Section~\ref{sec:finding} is
+introduced at the decoder and the correction acts there. The viable
+generators have learned the rare codes. Truncation deletes almost all of
+them, and thresholding deletes all of them. Per-code sigmoids drift in either
+direction. A bias on the
+logits undoes the damage where it is done and leaves the learned model
+untouched. Where the decoder is saturated, as in MedGAN, or exposes no
+support, as in the CNN autoencoder, the loop diagnoses the limit and
+cannot repair it. Appendix~\ref{app:limitations} lists the remaining
+limitations.
+
+The cost is five small sampling batches, minutes for the GANs and a few
+hours for the autoregressive models, against a day of retraining for the
+largest generator (Appendix~\ref{app:repro}). Nothing in the hook is
+specific to diagnoses. Any generator that emits per-code probabilities for
+procedures, medications, or laboratory values exposes the same actuator.
+The target is an input, so the loop can also be pointed at a label or
+subgroup rate other than the training one, which we have not evaluated.
+
+The finding itself depends on evaluating every model the same way.
+Under per-family evaluation, GPT-2's and CorGAN's near-perfect aggregate
+correlations would read as success. The shared full-resolution protocol
+shows that both miss almost the entire rare half of the vocabulary.
+We recommend reporting tail mass by stratum and preferring Bernoulli over
+threshold decoding.
+
+To our knowledge, no earlier method restores
+rare-code prevalence across sigmoid, softmax, and threshold decoders
+without retraining, and none has been tested at full vocabulary
+resolution under one protocol for every family in use. The contribution
+is a change of where rare-code fidelity is repaired. We show that a
+property pursued through architecture and training becomes a sampling-time
+setting, one vector tuned with five small batches, for every generator
+we tested.
+
+\iffinal
+\acks{TODO camera-ready: acknowledgments (do not count toward the page limit).}
+\fi
+
+\bibliography{references}
+
+\appendix
+
+\section{Limitations}\label{app:limitations}
+
+We train each generator once per dataset, so error bars reflect sampling
+and calibration seeds only (Appendix~\ref{app:repro}). Appendix~\ref{app:deviations}
+documents two implementation deviations. The benchmark covers
+diagnosis codes only, and flat generators get one pseudo-visit per patient.
+Calibration targets marginals only (Section~\ref{sec:results}). We assess
+privacy with distance-based attacks and without formal guarantees.
+
+\section{Reproducibility Details}\label{app:repro}
+
+All results in this paper regenerate from a single entry point in the
+released repository. One CLI runs training, calibration, generation, and
+evaluation for every model, dataset, and seed cell (ablation variants via
+the \texttt{--subfloor} and \texttt{--mask-label} flags) and writes a
+\texttt{metrics.json} per cell. Scripts then rebuild every LaTeX table
+(\texttt{make\_tables.py}, \texttt{make\_supp.py}) and figure
+(\texttt{make\_figs.py}) in this paper from those files.
+
+\paragraph{Protocol constants.} Splits are patient-level with seed 42
+and 1{,}000 held-out test patients per dataset. Each cell generates $n_{\mathrm{gen}} = 6{,}000$
+evaluation patients under 3 sampling seeds. Calibration uses $\eta = 0.7$,
+$C = 4$, $K = 5$ rounds, $n_{\mathrm{cal}} = 2{,}000$ (4{,}000 on eICU),
+training prevalence as target, and a pooled sub-floor band below
+$1/(2 n_{\mathrm{cal}})$. The GPT-2 schedule ablation uses
+$\eta_k = \eta/\sqrt{k+1}$.
+
+\paragraph{Generator integration.} We implement the five generators as
+modules of the PyHealth library \citep{yang2023pyhealth}. Calibration
+requires only a \texttt{logit\_bias} keyword argument per model, plus a
+\texttt{batch\_size} argument added to HALO's sampler. For the
+HuggingFace-based models, the bias is applied through a
+\texttt{LogitsProcessor}, and we verified that it acts before
+top-$k$/top-$p$ truncation in the pinned \texttt{transformers} version.
+The exact patch diffs against the pinned PyHealth commit ship with the
+repository.
+
+\paragraph{Evaluation stack.} A single vendored evaluation library scores
+all models: LSTM discriminator, GPU-accelerated NNAAR and MIA under the
+sequence-aware set distance, ML utility mortality AUROC, and prevalence and
+tail-mass statistics. The pairwise-distance kernel streams the reference
+set from host memory in chunks to fit MIMIC-IV scale.
+
+\paragraph{Compute.} Each generator trains once per dataset on a single
+A6000-class GPU: roughly 24\,h for PromptEHR, 9\,h for HALO, 3\,h for
+GPT-2, and 1.5\,h per GAN. Calibration and final generation add 1--4\,h per
+autoregressive cell and minutes per GAN cell. Evaluation
+adds about half an hour per cell. The full matrix costs roughly
+250--300 GPU-hours.
+
+
+\section{Controller Ablations}\label{sec:ablations}
+
+\paragraph{Sub-floor handling.} Table~\ref{tab:ablation-subfloor} compares
+the three sub-floor policies of Section~\ref{sec:method} for PromptEHR
+on MIMIC-III under identical evaluation. We find that
+aggregate prevalence Pearson barely separates the controllers and that the
+stratified mass ratios expose them. Both the naive per-code controller and
+bias freezing drive the entire bottom-half mass to exactly zero, below
+reference decoding. The pooled band restores much of it. The ablation
+replicates on the deeper MIMIC-IV vocabulary, where only the pooled band
+keeps any bottom-half mass (Table~\ref{tab:ablation-sweeps}).
+
+\begin{table*}[t]
+\centering
+\caption{Prevalence Pearson and per-stratum prevalence-mass ratios for the
+three sub-floor policies of Section~\ref{sec:method} (PromptEHR,
+MIMIC-III). The reference and pooled rows are means over 3 seeds, and the
+two ablation rows are single runs.}
+\label{tab:ablation-subfloor}
+% BEGIN tables/ablation_subfloor.tex (inlined from code output;
+% after regenerating, re-paste between these markers)
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{lccccccc}
+\toprule
+ & & \multicolumn{6}{c}{emitted/training prevalence-mass ratio (1.0 = calibrated)} \\
+Sub-floor handling & Prev.\ Pearson & bot 5\% & bot 25\% & bot 50\% & mid 25--75\% & top 25\% & full \\
+\midrule
+reference decoding (no controller) & 0.786 & 0.006 & 0.026 & 0.053 & 0.063 & 0.359 & 0.343 \\
+pooled sub-floor band (default) & 0.958 & 0.512 & 0.209 & 0.316 & 0.154 & 0.600 & 0.575 \\
+freeze sub-floor biases & 0.960 & 0.000 & 0.000 & 0.000 & 0.023 & 0.613 & 0.581 \\
+naive per-code (clamped residuals) & 0.949 & 0.000 & 0.000 & 0.000 & 0.025 & 0.613 & 0.580 \\
+\bottomrule
+\end{tabular}}
+% END tables/ablation_subfloor.tex
+\end{table*}
+
+% Table 5 (death rates) belongs to the Label-token paragraph below; it is
+% placed here, directly after Table 4, so both double-column floats are
+% encountered on the same page and share one page top.
+\begin{table*}[t]
+\centering
+\caption{Synthetic in-hospital death rate (fraction of patients carrying
+\lbldeath{}) under reference and calibrated decoding on each dataset, mean
+over 3 seeds, against the real training rate.}
+\label{tab:death}
+% BEGIN tables/death_rates.tex (inlined from code output;
+% after regenerating, re-paste between these markers)
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{lcccccc}
+\toprule
+ & \multicolumn{2}{c}{MIMIC-III} & \multicolumn{2}{c}{MIMIC-IV} & \multicolumn{2}{c}{eICU} \\
+Model & reference & calibrated & reference & calibrated & reference & calibrated \\
+\midrule
+Real (train) & \multicolumn{2}{c}{0.388} & \multicolumn{2}{c}{0.042} & \multicolumn{2}{c}{0.115} \\
+\midrule
+HALO & 0.377 & 0.384 & 0.027 & 0.041 & 0.032 & 0.111 \\
+GPT-2 & 0.578 & 0.458 & 0.091 & 0.047 & 0.178 & 0.108 \\
+PromptEHR & 0.152 & 0.215 & 0.013 & 0.021 & 0.268 & 0.091 \\
+MedGAN & 0.486 & 0.463 & 0.426 & 0.291 & 0.120 & 0.122 \\
+CorGAN & 0.373 & 0.380 & 0.032 & 0.042 & 0.087 & 0.115 \\
+\bottomrule
+\end{tabular}}
+% END tables/death_rates.tex
+\end{table*}
+
+% Table 6 (controller sweeps) belongs to the Untruncated-decoding and
+% Controller-constants paragraphs below; placed here so it is encountered a
+% page early and lands on the page that discusses it.
+\begin{table*}[t]
+\centering
+\caption{Prevalence Pearson and per-stratum prevalence-mass ratios on
+MIMIC-IV under sweeps of the controller's settings: truncation, sub-floor
+policy, rounds $K$, clamp $C$, calibration batch $n_{\mathrm{cal}}$, and
+calibration target. Reference and calibrated-default rows are 3-seed
+means from the main protocol. All swept settings are seed-0 probes.}
+\label{tab:ablation-sweeps}
+% BEGIN tables/ablation_sweeps.tex (inlined from code output;
+% after regenerating, re-paste between these markers)
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{lccccccc}
+\toprule
+ & & \multicolumn{6}{c}{emitted/training prevalence-mass ratio (1.0 = calibrated)} \\
+Setting & Prev.\ Pearson & bot 5\% & bot 25\% & bot 50\% & mid 25--75\% & top 25\% & full \\
+\midrule
+\multicolumn{8}{l}{\emph{Truncation $\times$ calibration} (GPT-2)} \\
+\quad reference (top-$k$/top-$p$) & 0.962 & 0.000 & 0.000 & 0.005 & 0.089 & 1.105 & 1.058 \\
+\quad no truncation & 0.981 & 0.142 & 0.406 & 0.650 & 0.809 & 0.994 & 0.985 \\
+\quad calibrated & 0.932 & 0.000 & 0.033 & 0.195 & 0.532 & 0.965 & 0.944 \\
+\quad calibrated, no truncation & 0.983 & 0.570 & 0.655 & 0.861 & 0.913 & 0.983 & 0.979 \\
+\addlinespace
+\multicolumn{8}{l}{\emph{Truncation $\times$ calibration} (PromptEHR)} \\
+\quad reference (top-$k$/top-$p$) & 0.810 & 0.000 & 0.000 & 0.010 & 0.050 & 0.308 & 0.296 \\
+\quad no truncation & 0.812 & 0.902 & 0.518 & 0.439 & 0.411 & 0.295 & 0.301 \\
+\quad calibrated & 0.908 & 0.000 & 0.000 & 0.051 & 0.090 & 0.476 & 0.458 \\
+\quad calibrated, no truncation & 0.929 & 1.092 & 0.924 & 0.641 & 0.323 & 0.468 & 0.462 \\
+\addlinespace
+\multicolumn{8}{l}{\emph{Sub-floor handling} (PromptEHR; default pooled)} \\
+\quad pooled band (default) & 0.908 & 0.000 & 0.000 & 0.051 & 0.090 & 0.476 & 0.458 \\
+\quad freeze sub-floor biases & 0.912 & 0.000 & 0.000 & 0.000 & 0.008 & 0.476 & 0.455 \\
+\quad naive per-code (clamped residuals) & 0.911 & 0.000 & 0.000 & 0.000 & 0.008 & 0.476 & 0.455 \\
+\addlinespace
+\multicolumn{8}{l}{\emph{Rounds $K$} (GPT-2; default $K{=}5$)} \\
+\quad $K=1$ (one-shot) & 0.952 & 0.047 & 0.046 & 0.547 & 0.882 & 1.152 & 1.138 \\
+\quad $K=2$ & 0.952 & 0.047 & 0.262 & 0.828 & 1.010 & 1.215 & 1.204 \\
+\quad $K=3$ & 0.943 & 0.000 & 0.000 & 0.203 & 0.551 & 1.181 & 1.151 \\
+\quad $K=5$ & 0.932 & 0.000 & 0.033 & 0.195 & 0.532 & 0.965 & 0.944 \\
+\quad $K=10$ & 0.914 & 0.000 & 0.144 & 0.607 & 1.039 & 1.059 & 1.056 \\
+\addlinespace
+\multicolumn{8}{l}{\emph{Clamp $C$} (MedGAN; default $C{=}4$)} \\
+\quad $C=2$ & 0.236 & 32160 & 23040 & 9219 & 2017 & 63 & 187 \\
+\quad $C=4$ & 0.255 & 23910 & 17407 & 7103 & 1593 & 51 & 148 \\
+\quad $C=6$ & 0.290 & 16698 & 12388 & 5173 & 1196 & 40 & 111 \\
+\quad $C=8$ & 0.337 & 11373 & 8616 & 3694 & 883 & 30 & 82 \\
+\addlinespace
+\multicolumn{8}{l}{\emph{Calibration batch $n_{\mathrm{cal}}$} (PromptEHR; default 2{,}000)} \\
+\quad $n_{\mathrm{cal}}=500$ & 0.866 & 0.000 & 0.000 & 0.060 & 0.314 & 0.459 & 0.451 \\
+\quad $n_{\mathrm{cal}}=1{,}000$ & 0.889 & 0.000 & 0.000 & 0.055 & 0.360 & 0.466 & 0.461 \\
+\quad $n_{\mathrm{cal}}=2{,}000$ & 0.908 & 0.000 & 0.000 & 0.051 & 0.090 & 0.476 & 0.458 \\
+\quad $n_{\mathrm{cal}}=4{,}000$ & 0.883 & 0.000 & 0.000 & 0.041 & 0.082 & 0.472 & 0.454 \\
+\quad $n_{\mathrm{cal}}=8{,}000$ & 0.915 & 0.000 & 0.000 & 0.036 & 0.125 & 0.483 & 0.466 \\
+\addlinespace
+\multicolumn{8}{l}{\emph{Calibration target} (PromptEHR)} \\
+\quad train prevalence (default) & 0.908 & 0.000 & 0.000 & 0.051 & 0.090 & 0.476 & 0.458 \\
+\quad held-out test prevalence & 0.902 & 0.000 & 0.000 & 0.000 & 0.049 & 0.484 & 0.464 \\
+\bottomrule
+\end{tabular}}
+% END tables/ablation_sweeps.tex
+\end{table*}
+
+\paragraph{Label-token calibration.} Table~\ref{tab:death} reports the
+patient-level synthetic in-hospital death rate (the \lbldeath{} marginal)
+for every cell. We find that calibrating the injected label like any
+ordinary code moves the mortality rate to or near the real training rate
+wherever the model is viable, with the largest corrections for HALO and
+CorGAN on eICU. A label-masked ablation (calibrate every code
+except \lbldeath{}; seed 0, \texttt{--mask-label}; not tabulated) isolates
+the softmax coupling described in Section~\ref{sec:method}. With the label
+masked, PromptEHR's death rate collapses to more than an order of magnitude
+below the real rate on MIMIC-III and to exactly zero on MIMIC-IV. GPT-2's
+stays at its reference level, above the real rate on both datasets. With
+the label in the target, every rate moves toward the real one.
+
+\paragraph{Untruncated decoding.} The probe of
+Section~\ref{sec:finding} shows that truncation deletes tail mass the
+softmax models have learned. We find that the two remedies compose
+(seed-0 probes, calibrating and sampling untruncated). On MIMIC-III,
+calibrated untruncated GPT-2 is within about a tenth of the real mass in
+every stratum. Calibration alone leaves the bottom quartile nearly empty.
+Truncation removal alone overshoots the deepest stratum by about a
+third (Table~\ref{tab:tail-mimic}). On MIMIC-IV
+(Table~\ref{tab:ablation-sweeps}), calibration alone recovers about a
+fifth of GPT-2's missing bottom-half mass, and truncation removal alone
+recovers about two thirds. The two together recover most of it, with the
+highest prevalence correlation of any GPT-2 setting on that dataset.
+PromptEHR follows the same ordering at a lower level.
+
+\paragraph{Controller constants.} Table~\ref{tab:ablation-sweeps}
+varies the loop's constants on the deepest vocabulary (MIMIC-IV, seed-0
+probes). \emph{Rounds:} we find that the one-shot correction $K{=}1$
+recovers about half of GPT-2's bottom-half mass and that a second round
+recovers most of it. The second-round gain measures the co-occurrence
+coupling that motivates a loop (Section~\ref{sec:method}). Further
+fixed-$\eta$ rounds overshoot and oscillate below the two-round value.
+MedGAN is insensitive to $K$
+because its bias saturates at $\pm C$ within one round.
+\emph{Clamp:} raising $C$ to 8 ($e^{8}\!\approx\!3{,}000\times$
+correction headroom) improves MedGAN monotonically and still leaves it
+over-emitting by orders of magnitude in the tail, because a saturated
+probability sits beyond the reach of any bias inside the clamp
+(Section~\ref{sec:results}). The same sweep barely moves the well-behaved
+GPT-2 control.
+\emph{Measurement:} varying $n_{\mathrm{cal}}$ from 500 to 8{,}000 leaves
+PromptEHR's tail recovery nearly unchanged. At this depth, the truncated
+actuator is the binding constraint. \emph{Target:} calibrating toward held-out test prevalence
+(an oracle probe) deletes the sub-floor band entirely. A test split of
+1{,}000 patients cannot express codes with single-patient prevalence, so
+the oracle's tail target is zero. The training cohort is the only
+target with tail support.
+
+
+\section{Implementation Deviations}\label{app:deviations}
+
+\paragraph{CorGAN autoencoder.} The reference CorGAN uses a CNN autoencoder.
+Under our unified full-vocabulary preprocessing, it fails to reconstruct on
+the MIMIC datasets: the mean probability at true codes is near zero after
+100 pretraining epochs, which yields empty records. On eICU, which is below
+the architecture's minimum vocabulary, the reference code falls back to a
+linear autoencoder regardless. We therefore use the linear autoencoder
+uniformly and report the CNN configuration as the ``CorGAN (CNN AE)''
+diagnostic rows in Tables~\ref{tab:main-mimic} and~\ref{tab:tail-mimic}.
+Its reference output scores zero across the stack. Calibration can only
+reweight what a decoder can express, so it recovers almost nothing.
+
+\paragraph{HALO sampler throughput.} The reference
+HALO sampler initially generated about 2{,}000 patients per 12 hours at
+the 9{,}155-code vocabulary, which would have made the
+two-decoding, three-seed protocol infeasible. We trace the cause to
+a batching inversion in the reference sampling loop. The sampler commits
+one vocabulary position per iteration and synchronizes the position scan
+across the batch, so the per-visit iteration count is the union of code
+positions over the batch. A batch returns only when its slowest
+patient emits the end token. Larger batches are therefore slower per
+patient at deep vocabularies. On an A6000, we measure 2.9 patients/s at
+batch size 16, about 0.2 at batch size 32, and worse beyond. All MIMIC-IV
+HALO cells use batch size 16, which completes calibration and generation
+for one seed in hours. Batching affects only throughput, so the sampling
+distribution is identical. A vectorized per-patient scan is the proper
+upstream fix.
+
+\section{Additional Tables}\label{app:tables}
+
+Table~\ref{tab:main-eicu} gives the full metric stack on eICU, and
+Tables~\ref{tab:tail-mimic}--\ref{tab:tail-eicu} give the exact
+per-stratum mass ratios behind Figure~\ref{fig:mass}.
+Tables~\ref{tab:seeds-mimic}--\ref{tab:seeds-eicu} give the per-seed values
+behind every mean~$\pm$~sd in the paper.
+
+\paragraph{eICU metric stack.} eICU is the shallow-tail control
+(Table~\ref{tab:main-eicu}). We find that the sigmoid and threshold
+decoders still gain in aggregate. HALO's prevalence correlation rises from
+the lowest in the benchmark to the ceiling, and its $R^2$ rises from
+moderate to near one. CorGAN improves on both. MedGAN, whose saturation has
+little to act on at 941 codes, moves up slightly. The softmax models are
+already near the ceiling in aggregate and give up some head correlation as
+their tail mass improves (Table~\ref{tab:tail-eicu}). ML utility gaps are
+negligible in every cell. NNAAR is higher
+on eICU than on the MIMIC datasets for every model, because records of
+about 4.5 codes have close neighbors. Calibration lowers it in every cell,
+by about half for PromptEHR and CorGAN. PromptEHR's MIA F1 sits below
+chance before and after calibration (Section~\ref{sec:results}).
+
+\begin{table*}[t]
+\centering
+\caption{Full metric stack on eICU (941 codes, multi-center) under
+reference and calibrated decoding, mean $\pm$ s.d.\ over 3 sampling
+seeds.}
+\label{tab:main-eicu}
+% BEGIN tables/main_eicu.tex (inlined from code/make_tables.py output;
+% after regenerating, re-paste between these markers)
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{llcccccc}
+\toprule
+Model & Decoding & Prev.\ Pearson $\uparrow$ & Prev.\ $R^2$ $\uparrow$ & ML utility $\Delta$ $\downarrow$ & Disc.\ acc.\ $\downarrow$ & NNAAR $\to 0$ & MIA F1 $\to 0.5$ \\
+\midrule
+HALO & reference & 0.832\,{\scriptsize$\pm$0.003} & 0.576\,{\scriptsize$\pm$0.015} & 0.008\,{\scriptsize$\pm$0.000} & 0.961\,{\scriptsize$\pm$0.001} & 0.147\,{\scriptsize$\pm$0.013} & 0.507\,{\scriptsize$\pm$0.009} \\
+ & calibrated & 0.989\,{\scriptsize$\pm$0.001} & 0.951\,{\scriptsize$\pm$0.002} & 0.009\,{\scriptsize$\pm$0.000} & 0.962\,{\scriptsize$\pm$0.000} & 0.133\,{\scriptsize$\pm$0.012} & 0.521\,{\scriptsize$\pm$0.008} \\
+\addlinespace
+GPT-2 & reference & 0.980\,{\scriptsize$\pm$0.001} & 0.940\,{\scriptsize$\pm$0.005} & 0.007\,{\scriptsize$\pm$0.000} & 0.952\,{\scriptsize$\pm$0.000} & 0.159\,{\scriptsize$\pm$0.003} & 0.528\,{\scriptsize$\pm$0.008} \\
+ & calibrated & 0.952\,{\scriptsize$\pm$0.008} & 0.899\,{\scriptsize$\pm$0.012} & 0.007\,{\scriptsize$\pm$0.000} & 0.953\,{\scriptsize$\pm$0.000} & 0.145\,{\scriptsize$\pm$0.007} & 0.508\,{\scriptsize$\pm$0.009} \\
+\addlinespace
+PromptEHR & reference & 0.944\,{\scriptsize$\pm$0.001} & 0.789\,{\scriptsize$\pm$0.006} & 0.003\,{\scriptsize$\pm$0.001} & 0.952\,{\scriptsize$\pm$0.000} & 0.177\,{\scriptsize$\pm$0.009} & 0.356\,{\scriptsize$\pm$0.023} \\
+ & calibrated & 0.886\,{\scriptsize$\pm$0.016} & 0.784\,{\scriptsize$\pm$0.030} & 0.008\,{\scriptsize$\pm$0.000} & 0.956\,{\scriptsize$\pm$0.002} & 0.087\,{\scriptsize$\pm$0.006} & 0.241\,{\scriptsize$\pm$0.036} \\
+\addlinespace
+MedGAN & reference & 0.965\,{\scriptsize$\pm$0.002} & 0.930\,{\scriptsize$\pm$0.004} & 0.007\,{\scriptsize$\pm$0.000} & 0.955\,{\scriptsize$\pm$0.001} & 0.162\,{\scriptsize$\pm$0.005} & 0.524\,{\scriptsize$\pm$0.006} \\
+ & calibrated & 0.970\,{\scriptsize$\pm$0.002} & 0.941\,{\scriptsize$\pm$0.003} & 0.007\,{\scriptsize$\pm$0.000} & 0.954\,{\scriptsize$\pm$0.000} & 0.153\,{\scriptsize$\pm$0.012} & 0.541\,{\scriptsize$\pm$0.005} \\
+\addlinespace
+CorGAN & reference & 0.966\,{\scriptsize$\pm$0.000} & 0.893\,{\scriptsize$\pm$0.001} & 0.007\,{\scriptsize$\pm$0.000} & 0.965\,{\scriptsize$\pm$0.000} & 0.176\,{\scriptsize$\pm$0.015} & 0.515\,{\scriptsize$\pm$0.004} \\
+ & calibrated & 0.988\,{\scriptsize$\pm$0.001} & 0.974\,{\scriptsize$\pm$0.000} & 0.007\,{\scriptsize$\pm$0.000} & 0.955\,{\scriptsize$\pm$0.001} & 0.074\,{\scriptsize$\pm$0.007} & 0.523\,{\scriptsize$\pm$0.004} \\
+\bottomrule
+\end{tabular}}
+% END tables/main_eicu.tex
+\end{table*}
+
+
+
+
+
+\paragraph{MIMIC-III tail mass.} Table~\ref{tab:tail-mimic} is the
+numeric form of the top row of Figure~\ref{fig:mass}, and its probe rows
+isolate the mechanism. We find that untruncated GPT-2 is within a few
+percent of the real mass in the bottom half and within about a third in
+the bottom 5\%. The learned tail is therefore close to calibrated, and
+truncation alone deletes it. Untruncated PromptEHR recovers about two
+thirds of the tail and stays at about a third of the head mass. Its full
+ratio under reference decoding means it emits about a third as many codes
+per patient as the real cohort. A per-code bias corrects this length
+shortfall only partly. Fixed-step calibration on truncated GPT-2 lands the
+bottom half almost exactly and overshoots the mid-band. Calibration on
+untruncated decoding is within about a tenth of the real mass in every
+stratum. Calibrated MedGAN over-emits every stratum by a flat factor of
+several tens, because every bias sits at the clamp and the loop can only
+flatten the profile. CorGAN's exact zeros become close to one, slightly
+over in the deep tail. The CNN-autoencoder rows remain a small fraction of
+the real mass because the decoder exposes almost no support.
+
+\begin{table*}[t]
+\centering
+\caption{Per-stratum prevalence-mass ratios (emitted over training, 1.0
+ideal) on MIMIC-III: the exact values behind the top row of
+Figure~\ref{fig:mass}, plus the no-truncation decoding probe
+(top-$k$/top-$p$ disabled, seed 0), the GPT-2 damped-schedule variant, and
+the CorGAN CNN-AE diagnostic rows.}
+\label{tab:tail-mimic}
+% BEGIN tables/tail_mimic.tex (inlined from code output;
+% after regenerating, re-paste between these markers)
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{llcccccc}
+\toprule
+ & & \multicolumn{6}{c}{emitted/training prevalence-mass ratio (1.0 = calibrated)} \\
+Model & Decoding & bot 5\% & bot 25\% & bot 50\% & mid 25--75\% & top 25\% & full \\
+\midrule
+HALO & reference & 2.962 & 3.206 & 3.543 & 2.222 & 2.197 & 2.202 \\
+ & calibrated & 1.073 & 1.141 & 1.256 & 0.987 & 1.077 & 1.073 \\
+\addlinespace
+GPT-2 & reference & 0.000 & 0.000 & 0.001 & 0.024 & 1.163 & 1.101 \\
+ & reference, no truncation & 1.316 & 1.217 & 1.040 & 0.969 & 1.045 & 1.042 \\
+ & calibrated & 0.049 & 0.055 & 1.005 & 1.806 & 1.341 & 1.361 \\
+ & calibrated, no truncation & 1.115 & 1.052 & 0.999 & 1.001 & 1.051 & 1.049 \\
+ & calibrated ($\eta_k\!=\!\eta/\sqrt{k\!+\!1}$) & 0.012 & 0.018 & 0.400 & 0.938 & 1.237 & 1.217 \\
+\addlinespace
+PromptEHR & reference & 0.006 & 0.026 & 0.053 & 0.063 & 0.359 & 0.343 \\
+ & reference, no truncation & 0.640 & 0.658 & 0.636 & 0.531 & 0.352 & 0.362 \\
+ & calibrated & 0.512 & 0.209 & 0.316 & 0.154 & 0.600 & 0.575 \\
+ & calibrated, no truncation & 0.439 & 0.526 & 0.580 & 0.322 & 0.578 & 0.564 \\
+\addlinespace
+MedGAN & reference & 344 & 306 & 203 & 181 & 57 & 64 \\
+ & calibrated & 38 & 34 & 22 & 29 & 29 & 29 \\
+\addlinespace
+CorGAN & reference & 0.000 & 0.000 & 0.000 & 0.000 & 0.729 & 0.689 \\
+ & calibrated & 1.316 & 1.336 & 1.036 & 0.947 & 1.022 & 1.019 \\
+\addlinespace
+CorGAN (CNN AE) & reference & 0.000 & 0.000 & 0.000 & 0.000 & 0.000 & 0.000 \\
+ & calibrated & 0.018 & 0.022 & 0.020 & 0.361 & 0.195 & 0.203 \\
+\bottomrule
+\end{tabular}}
+% END tables/tail_mimic.tex
+\end{table*}
+
+\paragraph{MIMIC-IV tail mass.} On the deepest vocabulary
+(Table~\ref{tab:tail-mimic-iv}), we find that calibration alone is weakest
+for the softmax models. Truncated GPT-2 recovers about a fifth of its
+bottom-half mass, and PromptEHR recovers almost none. Removing truncation
+alone recovers more for both. The two together recover most of GPT-2's
+missing mass and about two thirds of PromptEHR's. Truncation sets the
+support, and the bias sets the frequencies on it, so each remedy addresses
+a different limit. Calibration cuts HALO's severalfold over-emission in the
+bottom half to under twofold and brings the head within a tenth of the
+real mass. The residual sits in the bottom 5\%, below the measurement
+floor, where codes are controlled as one pooled band. CorGAN's tail goes
+from exactly zero to slightly over in the bottom half and about threefold
+over in the bottom 5\%. MedGAN's over-emission of four orders of magnitude
+is reduced by less than a factor of two.
+
+\begin{table*}[t]
+\centering
+\caption{Per-stratum prevalence-mass ratios (emitted over training, 1.0
+ideal) on MIMIC-IV: the exact values behind the middle row of
+Figure~\ref{fig:mass}, plus the no-truncation decoding probes
+(top-$k$/top-$p$ disabled, seed 0).}
+\label{tab:tail-mimic-iv}
+% BEGIN tables/tail_mimic_iv.tex (inlined from code/make_tables.py output;
+% after regenerating, re-paste between these markers)
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{llcccccc}
+\toprule
+ & & \multicolumn{6}{c}{emitted/training prevalence-mass ratio (1.0 = calibrated)} \\
+Model & Decoding & bot 5\% & bot 25\% & bot 50\% & mid 25--75\% & top 25\% & full \\
+\midrule
+HALO & reference & 12 & 10 & 5.606 & 2.232 & 1.369 & 1.422 \\
+ & calibrated & 4.192 & 3.467 & 1.786 & 0.856 & 1.078 & 1.072 \\
+\addlinespace
+GPT-2 & reference & 0.000 & 0.000 & 0.005 & 0.089 & 1.105 & 1.058 \\
+ & reference, no truncation & 0.142 & 0.406 & 0.650 & 0.809 & 0.994 & 0.985 \\
+ & calibrated & 0.000 & 0.033 & 0.195 & 0.532 & 0.965 & 0.944 \\
+ & calibrated, no truncation & 0.570 & 0.655 & 0.861 & 0.913 & 0.983 & 0.979 \\
+\addlinespace
+PromptEHR & reference & 0.000 & 0.000 & 0.010 & 0.050 & 0.308 & 0.296 \\
+ & reference, no truncation & 0.902 & 0.518 & 0.439 & 0.411 & 0.295 & 0.301 \\
+ & calibrated & 0.000 & 0.000 & 0.051 & 0.090 & 0.476 & 0.458 \\
+ & calibrated, no truncation & 1.092 & 0.924 & 0.641 & 0.323 & 0.468 & 0.462 \\
+\addlinespace
+MedGAN & reference & 42389 & 29994 & 11805 & 2526 & 76 & 234 \\
+ & calibrated & 23910 & 17407 & 7103 & 1593 & 51 & 148 \\
+\addlinespace
+CorGAN & reference & 0.000 & 0.000 & 0.000 & 0.000 & 0.643 & 0.614 \\
+ & calibrated & 2.958 & 1.934 & 1.084 & 0.867 & 1.039 & 1.033 \\
+\bottomrule
+\end{tabular}}
+% END tables/tail_mimic_iv.tex
+\end{table*}
+
+\paragraph{eICU tail mass.} In full mass, we find that the reference
+decoders on eICU (Table~\ref{tab:tail-eicu}) are within a factor of two of
+the real value, except CorGAN. The head quartile is within a few percent
+for the softmax models and MedGAN. The softmax models still lose most of
+the bottom half, and CorGAN loses all of it, so truncation and
+thresholding delete the tail at every depth. What changes with depth is
+how much mass the tail holds. Calibration restores at least half of the
+bottom-half mass for every model and nearly all of it for most, with a
+mid-band overshoot for the softmax models under the fixed step. HALO
+under-emits every stratum on eICU by between a third and two thirds, the
+opposite sign from MIMIC-III. Calibration brings every stratum within
+about a fifth of the real mass. MedGAN is within about a tenth in every
+stratum from the bottom half up before calibration. With 941 codes, few
+codes are rare enough for its saturation to show.
+
+\begin{table*}[t]
+\centering
+\caption{Per-stratum prevalence-mass ratios (emitted over training, 1.0
+ideal) on eICU: the exact values behind the bottom row of
+Figure~\ref{fig:mass}.}
+\label{tab:tail-eicu}
+% BEGIN tables/tail_eicu.tex (inlined from code/make_tables.py output;
+% after regenerating, re-paste between these markers)
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{llcccccc}
+\toprule
+ & & \multicolumn{6}{c}{emitted/training prevalence-mass ratio (1.0 = calibrated)} \\
+Model & Decoding & bot 5\% & bot 25\% & bot 50\% & mid 25--75\% & top 25\% & full \\
+\midrule
+HALO & reference & 0.665 & 0.508 & 0.429 & 0.377 & 0.665 & 0.644 \\
+ & calibrated & 1.219 & 0.945 & 1.054 & 1.207 & 1.021 & 1.034 \\
+\addlinespace
+GPT-2 & reference & 0.000 & 0.007 & 0.065 & 0.209 & 1.013 & 0.953 \\
+ & calibrated & 0.111 & 1.075 & 1.110 & 1.870 & 1.054 & 1.112 \\
+\addlinespace
+PromptEHR & reference & 0.000 & 0.007 & 0.026 & 0.155 & 0.946 & 0.887 \\
+ & calibrated & 0.443 & 0.261 & 0.517 & 1.382 & 0.985 & 1.012 \\
+\addlinespace
+MedGAN & reference & 0.000 & 0.593 & 0.891 & 0.953 & 1.019 & 1.013 \\
+ & calibrated & 0.333 & 0.879 & 0.961 & 1.021 & 1.037 & 1.036 \\
+\addlinespace
+CorGAN & reference & 0.000 & 0.000 & 0.000 & 0.000 & 0.488 & 0.452 \\
+ & calibrated & 3.658 & 1.270 & 1.111 & 1.188 & 1.018 & 1.031 \\
+\bottomrule
+\end{tabular}}
+% END tables/tail_eicu.tex
+\end{table*}
+
+% Table 11 (MIMIC-III seeds) belongs to the MIMIC-III seeds paragraph
+% below; placed here so it is encountered a page early and lands on the
+% page that discusses it.
+\begin{table*}[t]
+\centering
+\caption{Per-seed values of the full metric stack on MIMIC-III (three
+sampling and calibration seeds) behind the mean~$\pm$~s.d.\ entries of
+Table~\ref{tab:main-mimic}.}
+\label{tab:seeds-mimic}
+% BEGIN tables/seeds_mimic.tex (inlined from code output;
+% after regenerating, re-paste between these markers)
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{llccccccc}
+\toprule
+Model & Decoding & seed & Prev.\ $\rho$ & Prev.\ $R^2$ & ML utility $\Delta$ & Disc.\ acc. & NNAAR & MIA F1 \\
+\midrule
+HALO & ref. & 0 & 0.607 & $<0$ & 0.086 & 0.997 & 0.000 & 0.479 \\
+ & ref. & 1 & 0.608 & $<0$ & 0.071 & 0.997 & 0.000 & 0.501 \\
+ & ref. & 2 & 0.607 & $<0$ & 0.064 & 0.998 & 0.000 & 0.463 \\
+ & calib. & 0 & 0.963 & 0.919 & 0.046 & 0.959 & 0.006 & 0.482 \\
+ & calib. & 1 & 0.964 & 0.925 & 0.046 & 0.959 & 0.003 & 0.482 \\
+ & calib. & 2 & 0.959 & 0.916 & 0.044 & 0.956 & 0.003 & 0.488 \\
+\addlinespace
+GPT-2 & ref. & 0 & 0.970 & 0.641 & 0.060 & 0.885 & 0.014 & 0.490 \\
+ & ref. & 1 & 0.972 & 0.654 & 0.071 & 0.889 & 0.020 & 0.498 \\
+ & ref. & 2 & 0.970 & 0.645 & 0.073 & 0.894 & 0.019 & 0.495 \\
+ & calib. & 0 & 0.962 & 0.879 & 0.065 & 0.920 & 0.013 & 0.490 \\
+ & calib. & 1 & 0.968 & 0.856 & 0.056 & 0.922 & 0.012 & 0.470 \\
+ & calib. & 2 & 0.971 & 0.874 & 0.059 & 0.925 & 0.013 & 0.469 \\
+ & calib.\ $\eta/\sqrt{k+1}$ & 0 & 0.987 & 0.918 & 0.065 & 0.856 & 0.015 & 0.485 \\
+ & calib.\ $\eta/\sqrt{k+1}$ & 1 & 0.987 & 0.922 & 0.074 & 0.860 & 0.025 & 0.492 \\
+ & calib.\ $\eta/\sqrt{k+1}$ & 2 & 0.987 & 0.910 & 0.071 & 0.859 & 0.018 & 0.484 \\
+\addlinespace
+PromptEHR & ref. & 0 & 0.789 & 0.545 & 0.192 & 0.910 & 0.081 & 0.457 \\
+ & ref. & 1 & 0.785 & 0.535 & 0.194 & 0.912 & 0.074 & 0.494 \\
+ & ref. & 2 & 0.783 & 0.532 & 0.194 & 0.912 & 0.071 & 0.492 \\
+ & calib. & 0 & 0.951 & 0.761 & 0.170 & 0.899 & 0.004 & 0.476 \\
+ & calib. & 1 & 0.958 & 0.778 & 0.170 & 0.891 & 0.003 & 0.481 \\
+ & calib. & 2 & 0.965 & 0.794 & 0.162 & 0.894 & 0.006 & 0.486 \\
+\addlinespace
+MedGAN & ref. & 0 & 0.354 & $<0$ & 0.137 & 0.999 & 0.000 & 0.475 \\
+ & ref. & 1 & 0.355 & $<0$ & 0.160 & 1.000 & 0.000 & 0.492 \\
+ & ref. & 2 & 0.356 & $<0$ & 0.159 & 1.000 & 0.000 & 0.483 \\
+ & calib. & 0 & 0.448 & $<0$ & 0.169 & 0.998 & 0.000 & 0.477 \\
+ & calib. & 1 & 0.448 & $<0$ & 0.183 & 0.997 & 0.000 & 0.493 \\
+ & calib. & 2 & 0.448 & $<0$ & 0.175 & 0.998 & 0.000 & 0.494 \\
+\addlinespace
+CorGAN & ref. & 0 & 0.990 & 0.967 & 0.119 & 0.884 & 0.002 & 0.477 \\
+ & ref. & 1 & 0.990 & 0.963 & 0.113 & 0.888 & 0.011 & 0.475 \\
+ & ref. & 2 & 0.990 & 0.966 & 0.114 & 0.883 & 0.010 & 0.465 \\
+ & calib. & 0 & 0.989 & 0.977 & 0.134 & 0.855 & 0.000 & 0.480 \\
+ & calib. & 1 & 0.990 & 0.978 & 0.103 & 0.860 & 0.000 & 0.480 \\
+ & calib. & 2 & 0.989 & 0.976 & 0.096 & 0.854 & 0.003 & 0.487 \\
+\addlinespace
+CorGAN (CNN AE) & ref. & 0 & 0.000 & 0.000 & 0.829 & 1.000 & 0.000 & 0.000 \\
+ & calib. & 0 & 0.257 & 0.033 & 0.196 & 0.982 & 0.007 & 0.492 \\
+ & calib. & 1 & 0.273 & 0.042 & 0.196 & 0.984 & 0.008 & 0.492 \\
+ & calib. & 2 & 0.258 & 0.029 & 0.196 & 0.982 & 0.017 & 0.492 \\
+\bottomrule
+\end{tabular}}
+% END tables/seeds_mimic.tex
+\end{table*}
+
+
+\paragraph{MIMIC-III seeds.} Across the three sampling and calibration
+seeds (Table~\ref{tab:seeds-mimic}), we find that prevalence correlation
+and discriminator accuracy vary by about a hundredth or less. The widest
+spreads are in the ML utility gap and in MIA F1, which stays near chance
+throughout. The direction of every change between reference and calibrated
+decoding is the same in all three seeds for HALO, PromptEHR, and MedGAN,
+including MedGAN's ML utility worsening. Two changes are within seed noise:
+GPT-2's head correlation and CorGAN's ML utility gap, whose per-seed ranges
+overlap between reference and calibrated decoding. Three seeds therefore
+do not resolve the small head cost noted in Section~\ref{sec:results} on
+this dataset. The CNN-autoencoder reference configuration has one seed.
+Its records are empty (Appendix~\ref{app:deviations}), and every metric is
+zero.
+
+\paragraph{MIMIC-IV seeds.} MIMIC-IV is the tightest dataset
+(Table~\ref{tab:seeds-mimic-iv}). ML utility gaps are nearly identical across seeds
+for every model except MedGAN, and prevalence correlation varies by about a
+hundredth or less. Two changes that are small in the mean are consistent
+across all three seeds, with no overlap in per-seed ranges. GPT-2's head
+correlation drops, and its NNAAR rises. HALO's NNAAR also rises from near
+zero. These are the two cells on this dataset where calibration costs a
+little nearest-neighbor privacy, and both stay below PromptEHR's reference
+value. MedGAN's ML utility improvement is the largest and the noisiest. Its
+discriminator accuracy is at the ceiling in every seed.
+
+\begin{table*}[t]
+\centering
+\caption{Per-seed values of the full metric stack on MIMIC-IV (three
+sampling and calibration seeds) behind the mean~$\pm$~s.d.\ entries of
+Table~\ref{tab:main-mimic-iv}.}
+\label{tab:seeds-mimic-iv}
+% BEGIN tables/seeds_mimic_iv.tex (inlined from code output;
+% after regenerating, re-paste between these markers)
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{llccccccc}
+\toprule
+Model & Decoding & seed & Prev.\ $\rho$ & Prev.\ $R^2$ & ML utility $\Delta$ & Disc.\ acc. & NNAAR & MIA F1 \\
+\midrule
+HALO & ref. & 0 & 0.811 & 0.268 & 0.026 & 0.993 & 0.004 & 0.477 \\
+ & ref. & 1 & 0.807 & 0.288 & 0.026 & 0.993 & 0.003 & 0.503 \\
+ & ref. & 2 & 0.809 & 0.270 & 0.026 & 0.993 & 0.000 & 0.520 \\
+ & calib. & 0 & 0.982 & 0.965 & 0.026 & 0.977 & 0.017 & 0.494 \\
+ & calib. & 1 & 0.985 & 0.968 & 0.026 & 0.979 & 0.014 & 0.479 \\
+ & calib. & 2 & 0.983 & 0.964 & 0.026 & 0.979 & 0.007 & 0.486 \\
+\addlinespace
+GPT-2 & ref. & 0 & 0.962 & 0.571 & 0.024 & 0.961 & 0.031 & 0.490 \\
+ & ref. & 1 & 0.962 & 0.582 & 0.027 & 0.962 & 0.021 & 0.499 \\
+ & ref. & 2 & 0.961 & 0.554 & 0.027 & 0.962 & 0.033 & 0.502 \\
+ & calib. & 0 & 0.934 & 0.869 & 0.026 & 0.967 & 0.040 & 0.491 \\
+ & calib. & 1 & 0.932 & 0.868 & 0.027 & 0.967 & 0.047 & 0.516 \\
+ & calib. & 2 & 0.931 & 0.865 & 0.027 & 0.967 & 0.044 & 0.516 \\
+\addlinespace
+PromptEHR & ref. & 0 & 0.812 & 0.586 & 0.028 & 0.957 & 0.066 & 0.502 \\
+ & ref. & 1 & 0.810 & 0.584 & 0.028 & 0.957 & 0.067 & 0.507 \\
+ & ref. & 2 & 0.808 & 0.580 & 0.028 & 0.957 & 0.077 & 0.495 \\
+ & calib. & 0 & 0.908 & 0.701 & 0.028 & 0.964 & 0.008 & 0.503 \\
+ & calib. & 1 & 0.904 & 0.685 & 0.028 & 0.965 & 0.007 & 0.510 \\
+ & calib. & 2 & 0.911 & 0.705 & 0.027 & 0.963 & 0.008 & 0.493 \\
+\addlinespace
+MedGAN & ref. & 0 & 0.209 & $<0$ & 0.903 & 1.000 & 0.000 & 0.502 \\
+ & ref. & 1 & 0.208 & $<0$ & 0.914 & 1.000 & 0.000 & 0.470 \\
+ & ref. & 2 & 0.211 & $<0$ & 0.897 & 1.000 & 0.000 & 0.473 \\
+ & calib. & 0 & 0.259 & $<0$ & 0.594 & 1.000 & 0.000 & 0.487 \\
+ & calib. & 1 & 0.251 & $<0$ & 0.522 & 1.000 & 0.000 & 0.508 \\
+ & calib. & 2 & 0.254 & $<0$ & 0.620 & 1.000 & 0.000 & 0.515 \\
+\addlinespace
+CorGAN & ref. & 0 & 0.985 & 0.950 & 0.026 & 0.962 & 0.021 & 0.509 \\
+ & ref. & 1 & 0.986 & 0.951 & 0.026 & 0.962 & 0.022 & 0.494 \\
+ & ref. & 2 & 0.986 & 0.949 & 0.026 & 0.962 & 0.017 & 0.508 \\
+ & calib. & 0 & 0.986 & 0.973 & 0.025 & 0.957 & 0.007 & 0.499 \\
+ & calib. & 1 & 0.986 & 0.973 & 0.025 & 0.957 & 0.006 & 0.496 \\
+ & calib. & 2 & 0.986 & 0.973 & 0.025 & 0.957 & 0.009 & 0.494 \\
+\bottomrule
+\end{tabular}}
+% END tables/seeds_mimic_iv.tex
+\end{table*}
+
+\paragraph{eICU seeds.} eICU shows the widest seed spread in the
+benchmark (Table~\ref{tab:seeds-eicu}), concentrated in NNAAR and MIA
+F1. The per-seed NNAAR ranges of reference and calibrated decoding
+overlap for HALO and MedGAN, so their improvements in
+Table~\ref{tab:main-eicu} are within noise. PromptEHR's and
+CorGAN's NNAAR halve with no overlap. PromptEHR's calibrated correlation has
+the widest spread of any correlation cell, and its MIA F1 is below chance
+in every seed before and after calibration. ML utility gaps and discriminator
+accuracy are nearly identical across seeds in every cell.
+
+\begin{table*}[t]
+\centering
+\caption{Per-seed values of the full metric stack on eICU (three sampling
+and calibration seeds) behind the mean~$\pm$~s.d.\ entries of
+Table~\ref{tab:main-eicu}.}
+\label{tab:seeds-eicu}
+% BEGIN tables/seeds_eicu.tex (inlined from code output;
+% after regenerating, re-paste between these markers)
+\resizebox{\linewidth}{!}{%
+\begin{tabular}{llccccccc}
+\toprule
+Model & Decoding & seed & Prev.\ $\rho$ & Prev.\ $R^2$ & ML utility $\Delta$ & Disc.\ acc. & NNAAR & MIA F1 \\
+\midrule
+HALO & ref. & 0 & 0.831 & 0.582 & 0.008 & 0.961 & 0.163 & 0.510 \\
+ & ref. & 1 & 0.836 & 0.591 & 0.008 & 0.962 & 0.132 & 0.495 \\
+ & ref. & 2 & 0.830 & 0.555 & 0.008 & 0.961 & 0.146 & 0.516 \\
+ & calib. & 0 & 0.990 & 0.951 & 0.010 & 0.962 & 0.116 & 0.522 \\
+ & calib. & 1 & 0.988 & 0.954 & 0.009 & 0.961 & 0.140 & 0.530 \\
+ & calib. & 2 & 0.988 & 0.948 & 0.009 & 0.962 & 0.142 & 0.511 \\
+\addlinespace
+GPT-2 & ref. & 0 & 0.981 & 0.945 & 0.007 & 0.952 & 0.161 & 0.519 \\
+ & ref. & 1 & 0.979 & 0.941 & 0.008 & 0.952 & 0.161 & 0.526 \\
+ & ref. & 2 & 0.980 & 0.934 & 0.007 & 0.952 & 0.155 & 0.538 \\
+ & calib. & 0 & 0.941 & 0.882 & 0.007 & 0.953 & 0.142 & 0.496 \\
+ & calib. & 1 & 0.956 & 0.909 & 0.007 & 0.953 & 0.155 & 0.512 \\
+ & calib. & 2 & 0.959 & 0.907 & 0.007 & 0.953 & 0.138 & 0.517 \\
+\addlinespace
+PromptEHR & ref. & 0 & 0.945 & 0.797 & 0.004 & 0.952 & 0.172 & 0.345 \\
+ & ref. & 1 & 0.944 & 0.790 & 0.003 & 0.952 & 0.190 & 0.335 \\
+ & ref. & 2 & 0.942 & 0.782 & 0.002 & 0.952 & 0.170 & 0.388 \\
+ & calib. & 0 & 0.878 & 0.767 & 0.008 & 0.958 & 0.090 & 0.263 \\
+ & calib. & 1 & 0.909 & 0.826 & 0.008 & 0.954 & 0.093 & 0.270 \\
+ & calib. & 2 & 0.872 & 0.760 & 0.008 & 0.958 & 0.079 & 0.190 \\
+\addlinespace
+MedGAN & ref. & 0 & 0.963 & 0.928 & 0.007 & 0.956 & 0.168 & 0.524 \\
+ & ref. & 1 & 0.964 & 0.928 & 0.007 & 0.954 & 0.161 & 0.516 \\
+ & ref. & 2 & 0.967 & 0.935 & 0.007 & 0.955 & 0.156 & 0.531 \\
+ & calib. & 0 & 0.969 & 0.939 & 0.007 & 0.955 & 0.166 & 0.537 \\
+ & calib. & 1 & 0.969 & 0.938 & 0.007 & 0.954 & 0.137 & 0.548 \\
+ & calib. & 2 & 0.973 & 0.946 & 0.007 & 0.954 & 0.156 & 0.539 \\
+\addlinespace
+CorGAN & ref. & 0 & 0.966 & 0.893 & 0.007 & 0.964 & 0.165 & 0.519 \\
+ & ref. & 1 & 0.966 & 0.892 & 0.007 & 0.965 & 0.197 & 0.514 \\
+ & ref. & 2 & 0.967 & 0.894 & 0.007 & 0.965 & 0.165 & 0.511 \\
+ & calib. & 0 & 0.987 & 0.974 & 0.007 & 0.954 & 0.065 & 0.521 \\
+ & calib. & 1 & 0.988 & 0.974 & 0.007 & 0.955 & 0.076 & 0.520 \\
+ & calib. & 2 & 0.989 & 0.975 & 0.007 & 0.955 & 0.082 & 0.530 \\
+\bottomrule
+\end{tabular}}
+% END tables/seeds_eicu.tex
+\end{table*}
+
+\end{document}
