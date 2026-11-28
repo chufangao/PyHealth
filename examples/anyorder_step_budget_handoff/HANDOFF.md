@@ -20,7 +20,7 @@ produced the submitted results, are in the private repository
 | Metrics | `pyhealth/metrics/generative/step_budget.py`: `visit_cooccurrence_score`, `read_step_budget` |
 | Example | `examples/anyorder_step_budget_mimic3.py` |
 | Tests | `tests/core/test_anyorder.py` (22) |
-| Checked against the paper | MIMIC-III, one training seed: co-occurrence 0.451, 0.931, 0.947 at one, four and full steps; budget 3.65. The submission reports 0.546, 0.900, 0.918 and 3.74. The gap is unexplained. |
+| Checked against the paper | MIMIC-III, one training seed: co-occurrence 0.451, 0.931, 0.947 at one, four and full steps; budget 3.20. The submission reports 0.546, 0.900, 0.918 and 3.74. The gap is unexplained. `read_step_budget` is the submission's saturating-curve reading and returns the same value as the paper's original function on identical inputs. |
 | Not ported | age and categorical visit fields, Bernoulli one-step head, adaptive sampler, likelihood scoring |
 
 ```bash
@@ -36,8 +36,11 @@ should be built on this branch, with paper-only scripts kept on a separate
 
 ## Paper
 
-Summary of the submitted paper (`examples/anyorder_step_budget_handoff/submitted_ml4h2026.pdf`; LaTeX source of the
-current draft in `examples/anyorder_step_budget_handoff/paper/`). Reviews are in
+Summary of the submitted paper (`examples/anyorder_step_budget_handoff/submitted_ml4h2026.pdf`).
+Its LaTeX source is `examples/anyorder_step_budget_handoff/paper/main.tex`; the figure files
+beside it were regenerated after submission, so the PDF is the reference for figures. The
+submitted version is the one to build on: a later draft that read budgets directly off the
+measured curve was abandoned. Reviews are in
 `paper1/ml4h_reviews.md` of `chufangao/synthetic_ehr`.
 
 **Question.** A generator emits a visit's codes over some number of decoding steps. Codes

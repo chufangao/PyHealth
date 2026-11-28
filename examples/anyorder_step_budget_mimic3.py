@@ -16,8 +16,9 @@ checkpoint can emit a visit in any number of steps. This example
 2. generates a cohort at 1, 2, 4, 8 steps per visit and at one code per step,
 3. scores each cohort's within-visit co-occurrence against the real data
    (with per-code rates controlled for) and times the generation, and
-4. reads off the step budget: the smallest step count that recovers 95% of
-   the gap between one step and full sequential decoding.
+4. reads off the step budget from a saturating curve fitted to those scores:
+   the smallest step count that recovers 95% of the gap between one step and
+   full sequential decoding.
 
 What to look for on the full cohort: the per-code prevalence correlation is
 already high at one step, while the co-occurrence score starts low and
@@ -156,5 +157,5 @@ if __name__ == "__main__":
         )
     print(
         f"\nStep budget at {TARGET:.0%} recovery, {TOP_K} most frequent codes: "
-        f"{budget['budget']:.2f} steps per visit (bracket {budget['bracket']})"
+        f"{budget['budget']:.2f} steps per visit ({budget['form']} curve)"
     )

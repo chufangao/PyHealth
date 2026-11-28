@@ -11,9 +11,10 @@ measures that loss and reads off the smallest step count that avoids it:
     - :func:`visit_cooccurrence_score` scores how well a synthetic cohort
       reproduces which codes occur together in a visit, with the per-code
       rates controlled for.
-    - :func:`read_step_budget` takes that score at a grid of step counts and
-      returns the step count at which a target share of the gap between one
-      step and full sequential decoding is recovered.
+    - :func:`read_step_budget` takes that score at a grid of step counts,
+      fits a saturating curve to it, and returns the step count at which a
+      target share of the gap between one step and full sequential decoding
+      is recovered.
 
 Typical use, with a generator whose step count is a decode-time setting
 (:class:`~pyhealth.models.AnyOrderEHR`):
@@ -33,6 +34,7 @@ to reach its own ceiling, not how good that ceiling is.
 """
 
 import logging
+import warnings
 from typing import Dict, Optional, Sequence
 
 import numpy as np
@@ -141,17 +143,24 @@ def read_step_budget(
     steps: Sequence[float],
     scores: Sequence[float],
     target: float = 0.95,
+    forms: Sequence[str] = ("coverage", "power", "exponential"),
 ) -> Dict[str, object]:
-    """Reads the decoding-step budget off a measured recovery curve.
+    """Reads the decoding-step budget off a saturating curve fitted to the scores.
 
     The scores are normalised between the first grid point (normally one step)
     and the last (normally full sequential decoding)::
 
         recovery(K) = (score(K) - score(first)) / (score(last) - score(first))
 
-    The budget is where the recovery first reaches ``target``, interpolated
-    linearly in log step count inside the first grid interval whose upper end
-    reaches it. No curve is fitted, so the budget can never exceed the grid.
+    A threshold crossing read straight off a few seeds lands on a grid point
+    and flips with seed noise, so a saturating curve is fitted through all the
+    points and the budget is where that curve first reaches ``target``. Three
+    curve forms are fitted by least squares and the one with the lowest fit
+    error is used, with ``m`` the last step count::
+
+        coverage:     1 - (1 - (K - 1) / (m - 1)) ** b
+        power:        1 - c * K ** (-a)
+        exponential:  1 - exp(-(K - 1) / k)
 
     Args:
         steps: Increasing step counts, e.g. ``[1, 2, 4, 8, 39]``. Use the
@@ -159,46 +168,77 @@ def read_step_budget(
         scores: The score at each step count (e.g. from
             :func:`visit_cooccurrence_score`), ideally a mean over seeds.
         target: Share of the one-step-to-full gap to recover, in ``(0, 1]``.
+        forms: Curve forms to fit; any of ``"coverage"``, ``"power"``,
+            ``"exponential"``.
 
     Returns:
-        Dict with ``budget`` (the step count, ``nan`` if the curve is flat or
-        the target is never reached), ``recovery`` (the normalised curve, a
-        list aligned with ``steps``) and ``bracket`` (the grid interval the
-        budget was interpolated in, or ``None``).
+        Dict with ``budget`` (the step count; ``nan`` if the curve is flat or
+        no form could be fitted; the last step count if the fitted curve never
+        reaches the target), ``recovery`` (the normalised curve, a list
+        aligned with ``steps``), ``form`` (the winning curve form, or
+        ``None``) and ``fits`` (per form: ``params``, ``rmse``, ``budget``).
 
     Raises:
         ValueError: If the inputs differ in length, hold fewer than two
-            points, or ``steps`` is not strictly increasing and positive.
+            points, ``steps`` is not strictly increasing and positive, or a
+            form is unknown.
 
     Examples:
-        >>> out = read_step_budget([1, 2, 4, 8], [0.0, 0.5, 0.9, 1.0], target=0.9)
-        >>> out["budget"], out["bracket"]
-        (4.0, (2.0, 4.0))
-        >>> round(read_step_budget([1, 4], [0.2, 0.6], target=0.5)["budget"], 3)
-        2.0
+        >>> import numpy as np
+        >>> ks = [1, 2, 4, 8, 16]
+        >>> scores = [float(1 - np.exp(-(k - 1) / 2.0)) for k in ks]
+        >>> out = read_step_budget(ks, scores, target=0.9)
+        >>> out["form"], round(out["budget"], 1)
+        ('exponential', 5.6)
     """
+    from scipy.optimize import curve_fit
+
     ks = np.asarray(list(steps), dtype=np.float64)
     q = np.asarray(list(scores), dtype=np.float64)
     if ks.shape != q.shape or ks.size < 2:
         raise ValueError("steps and scores need the same length, at least 2")
     if np.any(ks <= 0) or np.any(np.diff(ks) <= 0):
         raise ValueError("steps must be positive and strictly increasing")
+    m = float(ks[-1])
+    models = {
+        "coverage": (lambda K, b: 1 - (1 - (K - 1) / (m - 1)) ** b, [1.0]),
+        "power": (lambda K, c, a: 1 - c * K ** (-a), [1.0, 1.0]),
+        "exponential": (lambda K, k: 1 - np.exp(-(K - 1) / k), [2.0]),
+    }
+    unknown = [name for name in forms if name not in models]
+    if unknown:
+        raise ValueError(f"unknown curve forms: {unknown}")
     span = q[-1] - q[0]
     if not np.isfinite(span) or abs(span) < 1e-12:
-        return {"budget": float("nan"), "recovery": [], "bracket": None}
+        return {"budget": float("nan"), "recovery": [], "form": None, "fits": {}}
     recovery = (q - q[0]) / span
-    budget: float = float("nan")
-    bracket: Optional[tuple] = None
-    for i in range(1, len(ks)):
-        if recovery[i] >= target:
-            frac = (target - recovery[i - 1]) / (recovery[i] - recovery[i - 1])
-            log_k = np.log(ks[i - 1]) + frac * (np.log(ks[i]) - np.log(ks[i - 1]))
-            budget = float(np.exp(log_k))
-            bracket = (float(ks[i - 1]), float(ks[i]))
-            break
+    grid = np.linspace(1.0, m, 4000)
+    fits: Dict[str, Dict[str, object]] = {}
+    best: Optional[str] = None
+    best_err = np.inf
+    for name in forms:
+        curve, start = models[name]
+        try:
+            with np.errstate(all="ignore"), warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                params, _ = curve_fit(curve, ks, recovery, p0=start, maxfev=20000)
+                err = float(np.sqrt(np.mean((curve(ks, *params) - recovery) ** 2)))
+                hit = grid[curve(grid, *params) >= target]
+        except (RuntimeError, ValueError, TypeError):
+            continue
+        if not np.isfinite(err):
+            continue
+        fits[name] = {
+            "params": [float(x) for x in params],
+            "rmse": err,
+            "budget": float(hit[0]) if hit.size else m,
+        }
+        if err < best_err:
+            best, best_err = name, err
     out: Dict[str, object] = {
-        "budget": budget,
+        "budget": float(fits[best]["budget"]) if best else float("nan"),
         "recovery": [float(r) for r in recovery],
-        "bracket": bracket,
+        "form": best,
+        "fits": fits,
     }
     return out

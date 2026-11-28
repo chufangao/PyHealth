@@ -293,22 +293,30 @@ class TestStepBudget(unittest.TestCase):
         self.assertTrue(math.isnan(visit_cooccurrence_score(one, one)))
 
     def test_read_step_budget(self):
-        out = read_step_budget([1, 2, 4, 8], [0.0, 0.5, 0.9, 1.0], target=0.9)
-        self.assertAlmostEqual(out["budget"], 4.0)
-        self.assertEqual(out["bracket"], (2.0, 4.0))
-        np.testing.assert_allclose(out["recovery"], [0.0, 0.5, 0.9, 1.0])
-        # Interpolation is linear in log step count.
-        mid = read_step_budget([1, 4], [0.2, 0.6], target=0.5)
-        self.assertAlmostEqual(mid["budget"], 2.0)
-        # The reading never exceeds the grid.
+        # A curve of a known form is recovered, with its exact budget.
+        ks = [1, 2, 4, 8, 16]
+        scores = [0.2 + 0.6 * (1 - math.exp(-(k - 1) / 2.0)) for k in ks]
+        out = read_step_budget(ks, scores, target=0.9)
+        self.assertEqual(out["form"], "exponential")
+        self.assertAlmostEqual(out["budget"], 1 - 2.0 * math.log(0.1), places=2)
+        self.assertAlmostEqual(out["recovery"][0], 0.0)
+        self.assertAlmostEqual(out["recovery"][-1], 1.0)
+        self.assertEqual(set(out["fits"]), {"coverage", "power", "exponential"})
+        # A stricter target never needs fewer steps.
+        strict = read_step_budget(ks, scores, target=0.99)
+        self.assertGreaterEqual(strict["budget"], out["budget"])
+        # The reading never exceeds the last step count.
         late = read_step_budget([1, 2, 16], [0.0, 0.1, 1.0], target=0.99)
         self.assertLessEqual(late["budget"], 16.0)
         self.assertGreater(late["budget"], 2.0)
+        # Restricting the forms restricts the winner.
+        one = read_step_budget(ks, scores, target=0.9, forms=("power",))
+        self.assertEqual(one["form"], "power")
 
     def test_read_step_budget_flat_or_unreached(self):
         flat = read_step_budget([1, 2, 4], [0.5, 0.5, 0.5])
         self.assertTrue(math.isnan(flat["budget"]))
-        self.assertIsNone(flat["bracket"])
+        self.assertIsNone(flat["form"])
 
     def test_read_step_budget_validates_input(self):
         with self.assertRaises(ValueError):
@@ -319,6 +327,8 @@ class TestStepBudget(unittest.TestCase):
             read_step_budget([2, 1], [0.1, 0.9])
         with self.assertRaises(ValueError):
             read_step_budget([0, 1], [0.1, 0.9])
+        with self.assertRaises(ValueError):
+            read_step_budget([1, 2, 4], [0.1, 0.5, 0.9], forms=("spline",))
 
 
 if __name__ == "__main__":
