@@ -2,7 +2,7 @@
 
 Written 2026-11-28. Submitted to ML4H 2026. A patient record here is a sequence of visits, and
 a visit is a set of diagnosis codes. This note and the
-paper sit in `handoff/` on this branch; that folder is not part of the pull request.
+paper sit in `examples/anyorder_step_budget_handoff/` on this branch; that folder is not part of the pull request.
 
 ## Code: PyHealth branch
 
@@ -36,8 +36,8 @@ should be built on this branch, with paper-only scripts kept on a separate
 
 ## Paper
 
-Summary of the submitted paper (`handoff/submitted_ml4h2026.pdf`; LaTeX source of the
-current draft in `handoff/paper/`). Reviews are in
+Summary of the submitted paper (`examples/anyorder_step_budget_handoff/submitted_ml4h2026.pdf`; LaTeX source of the
+current draft in `examples/anyorder_step_budget_handoff/paper/`). Reviews are in
 `paper1/ml4h_reviews.md` of `chufangao/synthetic_ehr`.
 
 **Question.** A generator emits a visit's codes over some number of decoding steps. Codes
