@@ -62,7 +62,7 @@ mass while leaving joint realism, privacy and downstream utility intact or impro
   realism and selection might preserve it better; fixing the appearance rate alone can be
   gamed. Wants co-occurrence analysis.
 - The LSTM discriminator shows near-perfect separation everywhere, so it proves nothing.
-- Minor: try fine-tuning GPT-2; sweep sampling settings (top-k and top-p off) and state the
+- Minor: sweep sampling settings (top-k and top-p off) and state the
   values used; say how the generators were trained; describe the discriminator pipeline and
   report balanced accuracy and F1.
 
