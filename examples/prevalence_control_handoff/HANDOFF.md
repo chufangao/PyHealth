@@ -2,7 +2,7 @@
 
 Written 2026-11-28. Submitted to ML4H 2026. A patient record here is a sequence of visits, and
 a visit is a set of diagnosis codes. This note and the
-paper sit in `examples/prevalence_control_handoff/` on this branch; that folder is not part of the pull request.
+paper sit in `examples/prevalence_control_handoff/` on this branch.
 
 ## Code: PyHealth branch
 
