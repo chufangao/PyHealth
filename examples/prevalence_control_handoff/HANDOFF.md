@@ -104,12 +104,13 @@ submission. No copy of the submitted PDF exists, so it may differ from what revi
 commitments in Section 8). Result files are under `paper2/results/analysis/` unless a path
 is given; `paper2/results/` is not in git (see Data access).
 
+**Decided (2026-11-28)**
+- Resubmit to CHIL 2027 (deadline about February 2027).
+- No fine-tuning baseline. The response promised a DPO/RL baseline on GPT-2 (fkTd, Pyks);
+  it is dropped. Answer both reviewers in Related Work and Discussion instead (see the
+  RareSyn and Lin et al. item in (b)).
+
 **(a) Decisions for Andy**
-- [ ] DPO/RL fine-tuning baseline on GPT-2 following Lin et al. 2025, and its combination
-  with calibration (fkTd, Pyks). The response committed to it. It stays out of the PyHealth
-  pull request. Whether it is run for the paper is open.
-- [ ] Venue. The ML4H 2026 decision is not recorded; plan a resubmission to CHIL 2027
-  (about February 2027) or MLHC 2027 (about May 2027).
 - [ ] Which candidate experiments in (c) to run, if any.
 - [ ] Code link. `main.tex` links an anonymous mirror; this branch is public and not
   anonymous.
@@ -144,7 +145,9 @@ is given; `paper2/results/` is not in git (see Data access).
   (fkTd, 7L3i). **Results exist, not written:** `tstr_lr_auroc.csv`. The current "ML
   utility" column is an accuracy gap (`tstr_gap_acc`); the text calls it an AUROC gap.
 - [ ] Related work and Discussion on RareSyn and Lin et al. 2025, and why calibration over
-  train-time methods (Pyks). **Text not written;** neither is in `references.bib`.
+  train-time methods, without a fine-tuning baseline: training-free, corrects over- and
+  under-emission, works on every decoder family (response Section 5.1) (Pyks, fkTd).
+  **Text not written;** neither is in `references.bib`.
 - [ ] Discussion of settings outside intensive care, citing MOVER and All of Us (Pyks).
   **Text not written.**
 - [ ] Figure 2: remove the italic notes under the model names and label the ticks (Pyks).
