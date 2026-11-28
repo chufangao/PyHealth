@@ -36,7 +36,8 @@ should be built on this branch, with paper-only scripts kept on a separate
 
 ## Paper
 
-Summary from `examples/prevalence_control_handoff/paper/main.tex`. Reviews are in `paper2/ml4h_reviews.txt` of `chufangao/synthetic_ehr`.
+Summary from `examples/prevalence_control_handoff/paper/main.tex`. The compiled paper is
+`examples/prevalence_control_handoff/paper/main.pdf` (built 2026-11-28). Reviews are in `paper2/ml4h_reviews.txt` of `chufangao/synthetic_ehr`.
 
 **Problem.** Five generators (MedGAN, CorGAN, GPT-2, PromptEHR, HALO) on MIMIC-III,
 MIMIC-IV and eICU all get the frequencies of rare diagnosis codes wrong, even when
